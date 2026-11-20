@@ -22,6 +22,8 @@ import correctionlib
 import sys
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../trainBDT"))
 from feature_sets import FEATURE_SETS
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+from cmsswParticlePropagator import ecalEntranceEtaPhi
 
 # Helper functions
 def deltaPhi(v1,v2):
@@ -277,68 +279,21 @@ def computeMergedCatVars(events):
     # which iDMeProcessor also populates with its own default version), so
     # there's no pre-existing state here that needs saving/restoring.
     #
-    # Derived vertex-level fields, mirroring the vtx-only computations in
-    # computeExtraVariables/projectLxy/projectLxyFromPV/projectGenLxy -- so
-    # sel_lptvtx (aliased below as vertexed_vtx) supports the same
-    # _VTX_HISTS fields configs/histo_configs/resolvedcats.py reads off vtx.
-    # Must run before defineGoodLptVertices/selectBestLptVertex so the new
-    # fields survive the good_lptvtx/sel_lptvtx subsetting below.
+    # Derived vertex-level fields (projectLptvtx/projectGenLxyLptvtx, also run
+    # in computeExtraVariables) -- so sel_lptvtx (aliased below as
+    # vertexed_vtx) supports the same _VTX_HISTS fields
+    # configs/histo_configs/resolvedcats.py reads off vtx. Must run before
+    # defineGoodLptVertices/selectBestLptVertex so the fields survive the
+    # good_lptvtx/sel_lptvtx subsetting below.
     #
-    # lptvtx.e1/e2 were already set by lptvtxElectronConnection, called
-    # earlier in computeExtraVariables (which also sets AllLptElectron's
-    # mindRj/mindPhiJ/dRj0/dPhij0) -- but that snapshot predates the
-    # 'IDscore' alias below, so re-run the connection to pick it up.
-    # AllLptElectron never gets an 'IDscore' field the way Electron/LptElectron
-    # do (electronID, above) -- vtx.e1/e2 (drawn from Electron/LptElectron)
-    # read that field name via _VTXELE_HISTS, so lptvtx.e1/e2 (drawn from
-    # AllLptElectron) need it too, aliased to the same raw MVA score as 'ID'.
-    events['AllLptElectron', 'IDscore']  = events.AllLptElectron.ID
-    lptvtxElectronConnection(events)
-
-    lv = events.lptvtx
-    events['lptvtx','mindRj']   = ak.fill_none(ak.min(lv.dRJets, axis=-1), 999)
-    events['lptvtx','mindPhiJ'] = ak.fill_none(ak.min(np.abs(lv.dPhiJets), axis=-1), 999)
-    events['lptvtx','eleDphi']  = np.abs(deltaPhi(lv.e1.phi, lv.e2.phi))
-    events['lptvtx','bothElePassID']      = lv.e1.passID & lv.e2.passID
-    events['lptvtx','bothElePassIDBasic'] = lv.e1.passIDBasic & lv.e2.passIDBasic
-    events['lptvtx','vxy_fromPV'] = ((lv.vx-events.PV.x)**2+(lv.vy-events.PV.y)**2)
-
-    # cos_collinear / projectedLxy (mirrors projectLxy)
-    lv_dotprod  = lv.vx*lv.px + lv.vy*lv.py
-    lv_vxy_mag  = np.sqrt(lv.vx*lv.vx + lv.vy*lv.vy)
-    lv_pxy_mag  = np.sqrt(lv.px*lv.px + lv.py*lv.py)
-    lv_cos      = lv_dotprod / (lv_vxy_mag * lv_pxy_mag)
-    events['lptvtx','cos_collinear'] = lv_cos
-    events['lptvtx','projectedLxy']  = lv.vxy * lv_cos
-
-    # cos_collinear_fromPV / cos_collinear_fromPV_refit (mirrors projectLxyFromPV)
-    lv_vx_fromPV = lv.vx - events.PV.x
-    lv_vy_fromPV = lv.vy - events.PV.y
-    lv_vxy_mag_fromPV = np.sqrt(lv_vx_fromPV*lv_vx_fromPV + lv_vy_fromPV*lv_vy_fromPV)
-
-    lv_px_refit = lv.refit_pt * np.cos(lv.refit_phi)
-    lv_py_refit = lv.refit_pt * np.sin(lv.refit_phi)
-    lv_dotprod_fromPV_refit = lv_vx_fromPV*lv_px_refit + lv_vy_fromPV*lv_py_refit
-    lv_pxy_mag_refit = np.sqrt(lv_px_refit*lv_px_refit + lv_py_refit*lv_py_refit)
-    events['lptvtx','cos_collinear_fromPV_refit'] = lv_dotprod_fromPV_refit / (lv_vxy_mag_fromPV * lv_pxy_mag_refit)
-
-    lv_dotprod_fromPV = lv_vx_fromPV*lv.px + lv_vy_fromPV*lv.py
-    events['lptvtx','cos_collinear_fromPV'] = lv_dotprod_fromPV / (lv_vxy_mag_fromPV * lv_pxy_mag)
-
-    # gen_cos_collinear_fromPV (mirrors projectGenLxy -- pure gen-level, reuses
-    # the chi2 production vertex already computed above). Unlike
-    # projectGenLxy's own version, chi2 here comes from ak.firsts (not a bare
-    # boolean-mask selection), so it's already flat per-event -- no
-    # ak.flatten needed before assigning (broadcasts into lptvtx's jagged
-    # per-event list same as projectGenLxy's flattened result does for vtx).
-    ee_vx_fromPV = events.GenEle.vx - chi2.vx
-    ee_vy_fromPV = events.GenEle.vy - chi2.vy
-    ee_px = events.GenEle.px + events.GenPos.px
-    ee_py = events.GenEle.py + events.GenPos.py
-    ee_dotprod = ee_vx_fromPV*ee_px + ee_vy_fromPV*ee_py
-    ee_vxy_fromPV = np.sqrt(ee_vx_fromPV*ee_vx_fromPV + ee_vy_fromPV*ee_vy_fromPV)
-    ee_pxy = np.sqrt(ee_px*ee_px + ee_py*ee_py)
-    events['lptvtx','gen_cos_collinear_fromPV'] = ee_dotprod / (ee_vxy_fromPV*ee_pxy)
+    # computeExtraVariables normally sets the AllLptElectron 'IDscore' alias
+    # before lptvtxElectronConnection; redo both here only if it hasn't, so
+    # lptvtx.e1/e2 carry IDscore (read via _VTXELE_HISTS).
+    if 'IDscore' not in events.AllLptElectron.fields:
+        events['AllLptElectron', 'IDscore'] = events.AllLptElectron.ID
+        lptvtxElectronConnection(events)
+    projectLptvtx(events)
+    projectGenLxyLptvtx(events)
 
     defineGoodLptVertices(events, version='v15acr')
     selectBestLptVertex(events)
@@ -351,20 +306,11 @@ def computeMergedCatVars(events):
     events['cat_vertexed'] = _cat_vertexed
 
     # ── Derived per-object fields ────────────────────────────────────────────
-    # Photon has no precomputed dRJets/dPhiJets branch (unlike AllLptElectron),
-    # so compute min dR/dPhi to the nearest PFJet directly.
-    _pho_dphi_j = np.abs(deltaPhi(events.Photon.phi[:, :, None], events.PFJet.phi[:, None, :]))
-    _pho_dr_j   = deltaR(events.Photon.eta[:, :, None], events.Photon.phi[:, :, None],
-                          events.PFJet.eta[:, None, :], events.PFJet.phi[:, None, :])
-    events['Photon', 'mindRj']   = ak.fill_none(ak.min(_pho_dr_j,   axis=-1), 999)
-    events['Photon', 'mindPhiJ'] = ak.fill_none(ak.min(_pho_dphi_j, axis=-1), 999)
-
-    # dR to nearest other AllLptElectron in the same event (self excluded).
-    idx_e = ak.local_index(events.AllLptElectron, axis=1)
-    dr_ee = deltaR(events.AllLptElectron.eta[:, :, None], events.AllLptElectron.phi[:, :, None],
-                    events.AllLptElectron.eta[:, None, :], events.AllLptElectron.phi[:, None, :])
-    dr_ee = ak.where(idx_e[:, :, None] == idx_e[:, None, :], np.inf, dr_ee)
-    events['AllLptElectron', 'drNearestEle'] = ak.fill_none(ak.min(dr_ee, axis=-1), 999)
+    # Normally already set by computeExtraVariables; only recompute if not.
+    if 'mindRj' not in events.Photon.fields:
+        photonJetSeparation(events)
+    if 'drNearestEle' not in events.AllLptElectron.fields:
+        allLptNearestEle(events)
 
     # ── Photon / OOT-photon / track / conversion matching to gen ─────────────
     # (Needed to determine whether gens have non-electron alternatives and for
@@ -814,6 +760,8 @@ def selectBestVertex(events):
 
 def hasGoodVertex(events, info, good_vtx='v15acr'):
     defineGoodVertices(events,version=good_vtx) # define "good" vertices based on whether associated electrons pass ID cuts
+    if 'AllLptElectron' in events.fields: # lptvtx pool (not present in all ntuple eras); no event selection on it
+        defineGoodLptVertices(events,version=good_vtx)
     events = events[events.nGoodVtx > 0]
     events = defineVertexInfo(events, info)
     return events
@@ -862,6 +810,8 @@ def defineVertexInfo(events, info):
 
     # define "selected" vertex based on selection criteria in the routine (nominally: lowest chi2)
     selectBestVertex(events)
+    if 'good_lptvtx' in events.fields: # set by defineGoodLptVertices
+        selectBestLptVertex(events)
     #if info['type'] == "signal":
     #    events = selectTrueVertex(events,events.good_vtx)
     #    #routines.selectBestVertex(events)
@@ -921,13 +871,25 @@ def computeExtraVariables(events,info):
         events['AllLptElectron','mindPhiJ'] = ak.fill_none(ak.min(np.abs(events.AllLptElectron.dPhiJets),axis=-1),999)
         events['AllLptElectron','dRj0'] = ak.fill_none(ak.firsts(deltaR(events.AllLptElectron.eta[:,:,None],events.AllLptElectron.phi[:,:,None],lj_eta,lj_phi),axis=-1),999)
         events['AllLptElectron','dPhij0'] = ak.fill_none(ak.firsts(np.abs(deltaPhi(events.AllLptElectron.phi[:,:,None],lj_phi)),axis=-1),999)
+        # AllLptElectron has no 'IDscore' (unlike Electron/LptElectron, see electronID); alias the raw MVA
+        # score so lptvtx.e1/e2 expose the same field name as vtx.e1/e2. Must precede lptvtxElectronConnection.
+        events['AllLptElectron','IDscore'] = events.AllLptElectron.ID
+        allLptNearestEle(events)
         lptvtxElectronConnection(events) # same, for the all-low-pT-only lptvtx pool (not present in all ntuple eras)
+        projectLptvtx(events)
+        if info['type'] == 'signal':
+            allLptGenDR(events)
+    if 'Photon' in events.fields:
+        photonJetSeparation(events)
     events['vtx','min_dxy'] = np.minimum(np.abs(events.vtx.e1.dxy),np.abs(events.vtx.e2.dxy))
     events['vtx','eleDphi'] = np.abs(deltaPhi(events.vtx.e1.phi,events.vtx.e2.phi))
     events['vtx','vxy_fromPV'] = ((events.vtx.vx-events.PV.x)**2+(events.vtx.vy-events.PV.y)**2)
     if info['type'] == 'signal':
         projectGenLxy(events)
+        if 'lptvtx' in events.fields:
+            projectGenLxyLptvtx(events)
         events['GenJetMETdPhi'] = np.abs(deltaPhi(events.GenJet.phi[:,0],events.GenMET.phi))
+    ecalEntranceVariables(events) # eta/phi at the ECAL entrance for gen (signal) and reco electrons
     return events
 
 def miscExtraVariablesSignal(events):
@@ -956,6 +918,37 @@ def miscExtraVariablesSignal(events):
     projectLxy(events)
     #calculateCtau(events)
 
+def ecalEntranceVariables(events, first_loop=False):
+    """
+    Adds ecalEta, ecalPhi, ecalSuccess (cmsswParticlePropagator.ecalEntranceEtaPhi) to the
+    signal gen e-/e+ (GenEle, GenPos) and to Electron, LptElectron, AllLptElectron.
+    Reco electrons store only rho (vxy) and z of the track position at the PCA to the beamline,
+    so x/y are rebuilt perpendicular to the momentum on the side given by dxy:
+    (x, y) = sign(dxy) * vxy * (-sin(phi), cos(phi)). vxy = -999 (no track) gives NaN.
+    """
+    for coll in ['GenEle', 'GenPos']:
+        if coll not in events.fields:
+            continue
+        g = events[coll]
+        eta, phi, success = ecalEntranceEtaPhi(g.charge, g.px, g.py, g.pz, g.vx, g.vy, g.vz,
+                                               first_loop=first_loop)
+        events[coll, 'ecalEta'] = eta
+        events[coll, 'ecalPhi'] = phi
+        events[coll, 'ecalSuccess'] = success
+
+    for coll in ['Electron', 'LptElectron', 'AllLptElectron']:
+        if coll not in events.fields:
+            continue
+        e = events[coll]
+        d0 = np.sign(e.dxy) * ak.where(e.vxy < 0, np.nan, e.vxy)
+        eta, phi, success = ecalEntranceEtaPhi(e.charge,
+                                               e.pt * np.cos(e.phi), e.pt * np.sin(e.phi), e.pt * np.sinh(e.eta),
+                                               -d0 * np.sin(e.phi), d0 * np.cos(e.phi), e.vz,
+                                               first_loop=first_loop)
+        events[coll, 'ecalEta'] = eta
+        events[coll, 'ecalPhi'] = phi
+        events[coll, 'ecalSuccess'] = success
+
 def projectGenLxy(events):
     ee_vx_fromPV = events.GenEle.vx - events.GenPart.vx[events.GenPart.ID == 1000023]
     ee_vy_fromPV = events.GenEle.vy - events.GenPart.vy[events.GenPart.ID == 1000023]
@@ -969,6 +962,83 @@ def projectGenLxy(events):
     #print(cos)
 
     events["vtx","gen_cos_collinear_fromPV"] = ak.flatten(cos)
+
+def photonJetSeparation(events):
+    """
+    Photon.mindRj / Photon.mindPhiJ: min dR / |dPhi| to any PFJet (999 if none). Photon has no
+    precomputed dRJets/dPhiJets branch (unlike the electron collections), so compute directly.
+    """
+    _pho_dphi_j = np.abs(deltaPhi(events.Photon.phi[:, :, None], events.PFJet.phi[:, None, :]))
+    _pho_dr_j   = deltaR(events.Photon.eta[:, :, None], events.Photon.phi[:, :, None],
+                          events.PFJet.eta[:, None, :], events.PFJet.phi[:, None, :])
+    events['Photon', 'mindRj']   = ak.fill_none(ak.min(_pho_dr_j,   axis=-1), 999)
+    events['Photon', 'mindPhiJ'] = ak.fill_none(ak.min(_pho_dphi_j, axis=-1), 999)
+
+def allLptNearestEle(events):
+    """AllLptElectron.drNearestEle: dR to the nearest other AllLptElectron in the event (self excluded; 999 if none)."""
+    idx_e = ak.local_index(events.AllLptElectron, axis=1)
+    dr_ee = deltaR(events.AllLptElectron.eta[:, :, None], events.AllLptElectron.phi[:, :, None],
+                    events.AllLptElectron.eta[:, None, :], events.AllLptElectron.phi[:, None, :])
+    dr_ee = ak.where(idx_e[:, :, None] == idx_e[:, None, :], np.inf, dr_ee)
+    events['AllLptElectron', 'drNearestEle'] = ak.fill_none(ak.min(dr_ee, axis=-1), 999)
+
+def allLptGenDR(events):
+    """AllLptElectron.dr_to_ge / dr_to_gp: dR to the gen electron / positron (signal only)."""
+    eles = events.AllLptElectron
+    events['AllLptElectron', 'dr_to_ge'] = deltaR(eles.eta, eles.phi, events.GenEle.eta, events.GenEle.phi)
+    events['AllLptElectron', 'dr_to_gp'] = deltaR(eles.eta, eles.phi, events.GenPos.eta, events.GenPos.phi)
+
+def projectLptvtx(events):
+    """
+    lptvtx analog of the vtx-level fields set in computeExtraVariables/projectLxy/projectLxyFromPV
+    (mindRj, mindPhiJ, eleDphi, bothElePassID[Basic], vxy_fromPV, cos_collinear, projectedLxy,
+    cos_collinear_fromPV[_refit]). Needs lptvtx.e1/e2 (lptvtxElectronConnection) and
+    AllLptElectron.passID/passIDBasic (electronID).
+    """
+    lv = events.lptvtx
+    events['lptvtx','mindRj']   = ak.fill_none(ak.min(lv.dRJets, axis=-1), 999)
+    events['lptvtx','mindPhiJ'] = ak.fill_none(ak.min(np.abs(lv.dPhiJets), axis=-1), 999)
+    events['lptvtx','eleDphi']  = np.abs(deltaPhi(lv.e1.phi, lv.e2.phi))
+    events['lptvtx','bothElePassID']      = lv.e1.passID & lv.e2.passID
+    events['lptvtx','bothElePassIDBasic'] = lv.e1.passIDBasic & lv.e2.passIDBasic
+    events['lptvtx','vxy_fromPV'] = ((lv.vx-events.PV.x)**2+(lv.vy-events.PV.y)**2)
+
+    # cos_collinear / projectedLxy (mirrors projectLxy)
+    lv_dotprod  = lv.vx*lv.px + lv.vy*lv.py
+    lv_vxy_mag  = np.sqrt(lv.vx*lv.vx + lv.vy*lv.vy)
+    lv_pxy_mag  = np.sqrt(lv.px*lv.px + lv.py*lv.py)
+    lv_cos      = lv_dotprod / (lv_vxy_mag * lv_pxy_mag)
+    events['lptvtx','cos_collinear'] = lv_cos
+    events['lptvtx','projectedLxy']  = lv.vxy * lv_cos
+
+    # cos_collinear_fromPV / cos_collinear_fromPV_refit (mirrors projectLxyFromPV)
+    lv_vx_fromPV = lv.vx - events.PV.x
+    lv_vy_fromPV = lv.vy - events.PV.y
+    lv_vxy_mag_fromPV = np.sqrt(lv_vx_fromPV*lv_vx_fromPV + lv_vy_fromPV*lv_vy_fromPV)
+
+    lv_px_refit = lv.refit_pt * np.cos(lv.refit_phi)
+    lv_py_refit = lv.refit_pt * np.sin(lv.refit_phi)
+    lv_dotprod_fromPV_refit = lv_vx_fromPV*lv_px_refit + lv_vy_fromPV*lv_py_refit
+    lv_pxy_mag_refit = np.sqrt(lv_px_refit*lv_px_refit + lv_py_refit*lv_py_refit)
+    events['lptvtx','cos_collinear_fromPV_refit'] = lv_dotprod_fromPV_refit / (lv_vxy_mag_fromPV * lv_pxy_mag_refit)
+
+    lv_dotprod_fromPV = lv_vx_fromPV*lv.px + lv_vy_fromPV*lv.py
+    events['lptvtx','cos_collinear_fromPV'] = lv_dotprod_fromPV / (lv_vxy_mag_fromPV * lv_pxy_mag)
+
+def projectGenLxyLptvtx(events):
+    """
+    lptvtx analog of projectGenLxy (signal only). chi2 comes from ak.firsts, so it is already flat
+    per event and broadcasts into lptvtx's jagged list with no ak.flatten.
+    """
+    chi2 = ak.firsts(events.GenPart[np.abs(events.GenPart.ID) == 1000023])
+    ee_vx_fromPV = events.GenEle.vx - chi2.vx
+    ee_vy_fromPV = events.GenEle.vy - chi2.vy
+    ee_px = events.GenEle.px + events.GenPos.px
+    ee_py = events.GenEle.py + events.GenPos.py
+    ee_dotprod = ee_vx_fromPV*ee_px + ee_vy_fromPV*ee_py
+    ee_vxy_fromPV = np.sqrt(ee_vx_fromPV*ee_vx_fromPV + ee_vy_fromPV*ee_vy_fromPV)
+    ee_pxy = np.sqrt(ee_px*ee_px + ee_py*ee_py)
+    events['lptvtx','gen_cos_collinear_fromPV'] = ee_dotprod / (ee_vxy_fromPV*ee_pxy)
 
 def projectLxyFromPV(events):
     vtx = events.vtx

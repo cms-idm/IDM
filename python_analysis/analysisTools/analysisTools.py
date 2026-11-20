@@ -472,7 +472,9 @@ class iDMeProcessor(processor.ProcessorABC):
 
         # needs a good vertex
         routines.defineGoodVertices(events,version=self.good_vtx) # define "good" vertices based on whether associated electrons pass ID cuts
-        events = routines.defineVertexInfo(events, info)
+        if 'AllLptElectron' in events.fields: # lptvtx pool (not in all ntuple eras); only 'v15acr'/'none' exist for lptvtx
+            routines.defineGoodLptVertices(events,version='v15acr')
+        events = routines.defineVertexInfo(events, info) # also runs selectBestLptVertex when good_lptvtx exists
         #events = events[events.nGoodVtx > 0]
         ## define "selected" vertex based on selection criteria in the routine (nominally: lowest chi2)
         ##routines.selectBestVertex(events)
@@ -711,11 +713,16 @@ class genProcessor(iDMeProcessor):
         #################################
         #routines.defineGoodVertices(events) # define "good" vertices based on whether associated electrons pass ID cuts
         routines.defineGoodVertices(events,version='none') # define "good" vertices based on whether associated electrons pass ID cuts
+        has_lptvtx = 'AllLptElectron' in events.fields # lptvtx pool (not present in all ntuple eras)
+        if has_lptvtx:
+            routines.defineGoodLptVertices(events,version='none')
 
         #events.__setitem__("nGoodVtx",ak.count(events.good_vtx.vxy,axis=1))
         #events = events[events.nGoodVtx > 0]
         # define "selected" vertex based on selection criteria in the routine (nominally: lowest chi2)
         routines.selectBestVertex(events)
+        if has_lptvtx:
+            routines.selectBestLptVertex(events)
 
         # Fill cutflow after baseline selection
         #cutflow['hasVtx'] += ak.sum(events.genWgt)/sum_wgt

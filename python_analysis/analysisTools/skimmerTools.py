@@ -215,6 +215,9 @@ class makeBDTInputs(processor.ProcessorABC):
         events = events[nJets>0]
         # needs a good vertex
         routines.defineGoodVertices(events,version='v15acr') # define "good" vertices based on whether associated electrons pass ID cuts
+        has_lptvtx = 'AllLptElectron' in events.fields # lptvtx pool (not present in all ntuple eras); no event selection on it
+        if has_lptvtx:
+            routines.defineGoodLptVertices(events,version='v15acr')
         events = events[events.nGoodVtx > 0]
         # define "selected" vertex based on selection criteria in the routine (nominally: lowest chi2)
         # for signal, only select the events where the good vertex is the true vertex
@@ -222,6 +225,9 @@ class makeBDTInputs(processor.ProcessorABC):
             events = routines.selectTrueVertex(events, events.good_vtx)
         else:
             routines.selectBestVertex(events)
+        # lptvtx: lowest chi2 for all sample types (no selectTrueVertex analog for lptvtx)
+        if has_lptvtx:
+            routines.selectBestLptVertex(events)
 
         ###############################
         ######## CUTS & HISTOS ########
