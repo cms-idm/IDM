@@ -73,39 +73,83 @@ if mode == "sig":
                     entry['location'] = f"{prefix}/{p}/"
                     output.append(entry)
         else:
-            # acrobert 
-            M1s = p.split('_')[0].split("M1-")[1]
-            dMs = p.split('_')[1].split("dM-")[1]
-            mzds = p.split('_')[2].split("mZD-")[1]
-            M1 = float(M1s.replace("p","."))
-            dM = float(dMs.replace("p","."))
-            mzd = float(mzds.replace("p","."))
-            mchi = round((M1 + M1*(1+dM))/2., 5)
-            dmchi = round(M1*dM, 5)
+            # Expected folder name:
+            # Mchi-99p0_dMchi-18p0_ctau-100
+            match = re.fullmatch(
+                r"Mchi-([^_]+)_dMchi-([^_]+)_ctau-([^_]+)",
+                p,
+            )
+            if not match:
+                print(f"[skip] Unexpected signal folder name: {p}")
+                continue
 
-            status, lifetimes = xrdClient.dirlist(f"{prefix}/{year}/{p}")
-            lifetimes = [l.name for l in lifetimes]
+            try:
+                mchi = float(match.group(1).replace("p", "."))
+                dmchi = float(match.group(2).replace("p", "."))
+                ct = int(float(match.group(3).replace("p", ".")))
+            except ValueError:
+                print(f"[skip] Could not parse signal values: {p}")
+                continue
+
+            location = f"{prefix.rstrip('/')}/{year}/{p}/"
+            status, entries = xrdClient.dirlist(location)
+            if not status.ok or entries is None:
+                print(f"[skip] Could not list {location}: {status}")
+                continue
+
+            root_files = [
+                entry.name for entry in entries
+                if entry.name.endswith(".root")
+            ]
+
+            info = {
+                "location": location,
+                "Mchi": mchi,
+                "dMchi": dmchi,
+                "ctau": ct,
+                "name": f"sig_Mchi-{mchi}_dMchi-{dmchi}_ct-{ct}",
+                "sum_wgt": 0.0,
+                "type": "signal",
+                "year": int(year),
+                "alphaD": alpha,
+                "xsec": 0.0,
+                "nFiles": len(root_files),
+            }
+            output.append(info)
+        # else:
+        #     # acrobert 
+        #     M1s = p.split('_')[0].split("M1-")[1]
+        #     dMs = p.split('_')[1].split("dM-")[1]
+        #     mzds = p.split('_')[2].split("mZD-")[1]
+        #     M1 = float(M1s.replace("p","."))
+        #     dM = float(dMs.replace("p","."))
+        #     mzd = float(mzds.replace("p","."))
+        #     mchi = round((M1 + M1*(1+dM))/2., 5)
+        #     dmchi = round(M1*dM, 5)
+
+        #     status, lifetimes = xrdClient.dirlist(f"{prefix}/{year}/{p}")
+        #     lifetimes = [l.name for l in lifetimes]
             
-            for l in lifetimes:
-                ct = int(l.split("-")[1])
-                info = {}
-                info["location"] = f"{prefix}/{year}/{p}/{l}/"
-                info["Mchi"] = mchi
-                info["dMchi"] = dmchi
-                info["ctau"] = ct
-                info["M1"] = M1
-                info["dM"] = dM
-                info["mZD"] = mzd
-                info["name"] = "sig_Mchi-{0}_dMchi-{1}_ct-{2}_{3}_{4}".format(info["Mchi"],info["dMchi"],info["ctau"],mzd,versname)
-                info["designation"] = f'signal_ntuples_{versname}_M1-{M1s}_dM-{dMs}_mZD-{mzds}_ctau-{ct}'
-                info["sum_wgt"] = 0.0
-                info["type"] = "signal"
-                info["year"] = int(year)
-                info["alphaD"] = alpha
-                info["xsec"] = 0.0
-                rootFiles = [rf.name for rf in xrdClient.dirlist(info["location"])[1] if '.root' in rf.name]
-                info["nFiles"] = len(rootFiles)
-                output.append(info)
+        #     for l in lifetimes:
+        #         ct = int(l.split("-")[1])
+        #         info = {}
+        #         info["location"] = f"{prefix}/{year}/{p}/{l}/"
+        #         info["Mchi"] = mchi
+        #         info["dMchi"] = dmchi
+        #         info["ctau"] = ct
+        #         info["M1"] = M1
+        #         info["dM"] = dM
+        #         info["mZD"] = mzd
+        #         info["name"] = "sig_Mchi-{0}_dMchi-{1}_ct-{2}_{3}_{4}".format(info["Mchi"],info["dMchi"],info["ctau"],mzd,versname)
+        #         info["designation"] = f'signal_ntuples_{versname}_M1-{M1s}_dM-{dMs}_mZD-{mzds}_ctau-{ct}'
+        #         info["sum_wgt"] = 0.0
+        #         info["type"] = "signal"
+        #         info["year"] = int(year)
+        #         info["alphaD"] = alpha
+        #         info["xsec"] = 0.0
+        #         rootFiles = [rf.name for rf in xrdClient.dirlist(info["location"])[1] if '.root' in rf.name]
+        #         info["nFiles"] = len(rootFiles)
+        #         output.append(info)
 
     if skimmed:
         out_json = "skimmed_signal_{0}_{1}.json".format(year,versname)
