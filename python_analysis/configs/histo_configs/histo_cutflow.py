@@ -33,10 +33,10 @@ def make_histograms():
             "conversionVeto", 2, -0.5, 1.5, "Electron 2 conversion veto"
         ),
         "lptvtx_e1_miniRelIsoEleCorr": (
-            "miniIso", 100, 0, 10, "Electron 1 corrected mini relative isolation"
+            "miniIso", 100, 0, 1, "Electron 1 corrected mini relative isolation"
         ),
         "lptvtx_e2_miniRelIsoEleCorr": (
-            "miniIso", 100, 0, 10, "Electron 2 corrected mini relative isolation"
+            "miniIso", 100, 0, 1, "Electron 2 corrected mini relative isolation"
         ),
     }
 
