@@ -113,8 +113,11 @@ def cut8(events, info):
     return events[cut], name, desc, plots
 
 def cut9(events, info):
-    events = hasGoodLptVertex(events, info)
-    name = 'cut9' 
-    desc = 'Has Good LPt Vertex' 
-    plots = True 
+    version = "v15acr"
+
+    events = hasGoodLptVertex(events, info, good_vtx=version)
+    name = "cut9"
+    desc = f"Has Good LPt Vertex ({version})"
+    plots = True
+
     return events, name, desc, plots

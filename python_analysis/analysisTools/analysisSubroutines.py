@@ -992,7 +992,7 @@ def computeExtraVariables(events,info):
         events['GenJetMETdPhi'] = np.abs(deltaPhi(events.GenJet.phi[:,0],events.GenMET.phi))
     return events
 
-def defineGoodLptVertices(events, version="v15acr", ele_id="dR"):
+def defineGoodLptVertices(events, version="v15acr", ele_id="dR"):   
     """Tag good vertices in the lptvtx collection."""
     vtx = events.lptvtx
 
@@ -1066,9 +1066,7 @@ def defineGoodLptVertices(events, version="v15acr", ele_id="dR"):
             & mass_lo_refit
             & logdxydz_loose
         )
-    else:
-        raise ValueError(f"Unsupported lptvtx version: {version}")
-
+    
     events["good_lptvtx"] = events.lptvtx[events.lptvtx.isGood]
     events["nGoodLptVtx"] = ak.count(events.good_lptvtx.vxy, axis=1)
 
