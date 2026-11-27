@@ -1003,7 +1003,7 @@ def defineGoodLptVertices(events, version="v15acr", ele_id="dR"):
     else:
         raise ValueError(f"Unsupported electron ID: {ele_id}")
 
-    chi2_loose = vtx.reduced_chi2 < 15
+    chi2_loose = vtx.reduced_chi2 < 15 
 
     mindxy_refit = np.minimum(
         np.abs(vtx.e1.refit_dxy),

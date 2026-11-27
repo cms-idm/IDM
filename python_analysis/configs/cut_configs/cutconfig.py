@@ -72,7 +72,7 @@ def cut5(events,info):
     # using the medium WP, as in Andre's version of iDM
     name = "cut5"
     desc = "No b-tagged jets"
-    plots = False
+    plots = True
     bTag = events.PFJet.bTag
 
     # DeepFlavour working points for UL samples
@@ -87,7 +87,7 @@ def cut5(events,info):
 def cut6(events, info):
     name = 'cut6'
     desc = r'J1 $p_T > 80$ GeV, $|\eta| < 2.4$'
-    plots = False
+    plots = True
     jets = events.PFJet
     sortJetsByPt = ak.argsort(jets.pt, ascending=False)
     j1 = jets[sortJetsByPt][:, 0]
@@ -97,7 +97,7 @@ def cut6(events, info):
 def cut7(events, info):
     name = 'cut7'
     desc = r'$|\Delta \phi(\vec{p}_T^{miss},$ J1$)| > 1.5$'
-    plots = False
+    plots = True
     jets = events.PFJet
     sortJetsByPt = ak.argsort(jets.pt, ascending=False)
     j1 = jets[sortJetsByPt][:, 0]
