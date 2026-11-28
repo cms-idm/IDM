@@ -62,7 +62,7 @@ def cut3(events,info):
 def cut4(events,info):
     name = "cut4"
     desc = "nJets > 0 (pT > 30 GeV)"
-    plots = False
+    plots = True
     nJets = ak.count(events.PFJet.pt,axis=1)
     cut = (nJets > 0) 
     return events[cut], name, desc, plots

@@ -24,7 +24,7 @@ def make_histograms():
             "mindxy", 100, 0, 0.1, "Minimum electron |refit dxy| [cm]"
         ),
         "lptvtx_refit_mass": (
-            "mass", 100, 0, 1, "Refitted vertex mass [GeV]"
+            "mass", 100, 0, 10, "Refitted vertex mass [GeV]"
         ),
         "lptvtx_e1_conversionVeto": (
             "conversionVeto", 2, -0.5, 1.5, "Electron 1 conversion veto"
