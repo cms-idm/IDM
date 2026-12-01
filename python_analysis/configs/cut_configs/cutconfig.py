@@ -112,12 +112,106 @@ def cut8(events, info):
     cut = ak.min(abs(jets.METdPhi), axis=1) > 0.75
     return events[cut], name, desc, plots
 
+def _lpt_vertex_stage(events, stage, name, desc):
+    """
+    Require at least one LPt vertex that passes all requirements
+    up to and including the requested stage.
+    """
+    vtx = events.lptvtx
+
+    requirements = [
+        # Stage 1: electron ID
+        vtx.e1.passID & vtx.e2.passID,
+
+        # Stage 2: electron isolation
+        np.maximum(
+            vtx.e1.miniRelIsoEleCorr,
+            vtx.e2.miniRelIsoEleCorr,
+        ) < 0.9,
+
+        # Stage 3: vertex quality
+        vtx.reduced_chi2 < 30,
+
+        # Stage 4: refitted transverse impact parameter
+        np.minimum(
+            np.abs(vtx.e1.refit_dxy),
+            np.abs(vtx.e2.refit_dxy),
+        ) > 0.001,
+
+        # Stage 5: conversion veto
+        vtx.e1.conversionVeto & vtx.e2.conversionVeto,
+
+        # Stage 6: refitted vertex mass
+        vtx.refit_m > 0.1,
+
+        # Stage 7: dxy / dz
+        np.minimum(
+            np.log10(np.abs(vtx.e1.dxy / vtx.e1.dz)),
+            np.log10(np.abs(vtx.e2.dxy / vtx.e2.dz)),
+        ) > -2,
+    ]
+
+    # Combine the requirements for each individual vertex.
+    is_good = requirements[0]
+    for requirement in requirements[1:stage]:
+        is_good = is_good & requirement
+
+    events["lptvtx", "isGood"] = is_good
+    events["good_lptvtx"] = events.lptvtx[is_good]
+    events["nGoodLptVtx"] = ak.count(events.good_lptvtx.vxy, axis=1)
+
+    # Keep events with at least one vertex passing this stage.
+    events = events[events.nGoodLptVtx > 0]
+
+    # Match the existing selection: choose the good vertex with
+    # the lowest reduced chi-squared.
+    best_index = ak.argmin(
+        events.good_lptvtx.reduced_chi2,
+        axis=1,
+        keepdims=True,
+    )
+    events["sel_lptvtx"] = ak.flatten(events.good_lptvtx[best_index])
+
+    return events, name, desc, True
+
+
 def cut9(events, info):
-    version = "v15acr"
+    return _lpt_vertex_stage(
+        events, 1, "cut9", "LPt vertex: electron ID"
+    )
 
-    events = hasGoodLptVertex(events, info, good_vtx=version)
-    name = "cut9"
-    desc = f"Has Good LPt Vertex ({version})"
-    plots = True
 
-    return events, name, desc, plots
+def cut10(events, info):
+    return _lpt_vertex_stage(
+        events, 2, "cut10", "LPt vertex: + isolation"
+    )
+
+
+def cut11(events, info):
+    return _lpt_vertex_stage(
+        events, 3, "cut11", "LPt vertex: + reduced chi2 < 15"
+    )
+
+
+def cut12(events, info):
+    return _lpt_vertex_stage(
+        events, 4, "cut12", "LPt vertex: + refitted |dxy| > 0.001"
+    )
+
+
+def cut13(events, info):
+    return _lpt_vertex_stage(
+        events, 5, "cut13", "LPt vertex: + conversion veto"
+    )
+
+
+def cut14(events, info):
+    return _lpt_vertex_stage(
+        events, 6, "cut14", "LPt vertex: + refitted mass > 0.1"
+    )
+
+
+def cut15(events, info):
+    return _lpt_vertex_stage(
+        events, 7, "cut15", "LPt vertex: + log10|dxy/dz| > -2"
+    )
