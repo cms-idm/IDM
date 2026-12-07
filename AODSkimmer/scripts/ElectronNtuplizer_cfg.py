@@ -105,6 +105,13 @@ options.register('slimOutfile',
         VarParsing.VarParsing.varType.string,
         "Output file for the slim, all-events background stream (background only). "
         "If left empty, derived by inserting '_slim' before the '.root' extension of outfile.")
+options.register('muonSource',
+        "displacedMuons",
+        VarParsing.VarParsing.multiplicity.singleton,
+        VarParsing.VarParsing.varType.string,
+        "Input of the displaced-muon duplicate cleaner (cleanedDisplacedMuons): displacedMuons (RECO, default) or "
+        "slimmedDisplacedMuons (standard MiniAOD; cleaner useSlimmed mode: originalIndex and nRaw then refer to the "
+        "filtered slimmed collection).")
 
 options.parseArguments()
 
@@ -481,6 +488,11 @@ process.nanoElectronSequence = cms.Sequence(process.isoForEleRelative+\
 ##############################
 
 process.load("iDMe.AODSkimmer.cleanedDisplacedMuons_cff")
+if options.muonSource == "slimmedDisplacedMuons":
+    process.cleanedDisplacedMuons.muons = cms.InputTag("slimmedDisplacedMuons")
+    process.cleanedDisplacedMuons.useSlimmed = cms.bool(True)
+elif options.muonSource != "displacedMuons":
+    raise ValueError("muonSource must be displacedMuons or slimmedDisplacedMuons, got " + options.muonSource)
 process.ntupleSequence = cms.Sequence(process.cleanedDisplacedMuons + process.ntuples)
 process.ntuplePath = cms.Path(process.ntupleSequence)
 
