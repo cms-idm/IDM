@@ -119,6 +119,13 @@ options.register('requireLHE',
         VarParsing.VarParsing.varType.bool,
         "MC only: fail if an event or run has no externalLHEProducer LHE product (set for samples generated from LHE).")
 
+options.register('skipBadFiles',
+        True,
+        VarParsing.VarParsing.multiplicity.singleton,
+        VarParsing.VarParsing.varType.bool,
+        "PoolSource skipBadFiles. Set False for productions whose file coverage must be complete (an unreadable file then "
+        "fails the job instead of being skipped silently).")
+
 options.parseArguments()
 
 # selectionMode (and its associated knobs, metThreshold/hltSelectionPaths) only gate the
@@ -358,7 +365,7 @@ process.source = cms.Source("PoolSource",
 
     #skipBadFiles = cms.untracked.bool(True),
     #cacheSize = cms.untracked.uint32(0)
-    skipBadFiles = cms.untracked.bool(True)
+    skipBadFiles = cms.untracked.bool(options.skipBadFiles)
 )
 process.TFileService = cms.Service("TFileService",
     fileName = cms.string(options.outfile),
