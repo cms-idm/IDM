@@ -251,8 +251,7 @@ class ElectronSkimmer : public edm::one::EDAnalyzer<edm::one::WatchRuns, edm::on
       // LHE provenance (per-event LHE_available, per-run header record) and prompt gen photons (MC), computed for
       // every event before the background gate: written to the slim tree (every background event) and to the full
       // tree (events passing the gate; every signal event). LHE products are absent for Pythia-only samples:
-      // LHE_available = 0 unless requireLHE_, which makes a missing product fatal.
-      bool requireLHE_;
+      // LHE_available = 0 there.
       double genPhotonMinPt_;
       std::vector<std::string> inputFileNames_;
       edm::EDGetTokenT<LHEEventProduct> lheEventToken_;
@@ -720,7 +719,6 @@ ElectronSkimmer::ElectronSkimmer(const edm::ParameterSet& ps)
    if (!nRawTag.label().empty())
       displacedMuonNRawToken_ = consumes<int>(nRawTag);
 
-   requireLHE_ = ps.getParameter<bool>("requireLHE");
    genPhotonMinPt_ = ps.getParameter<double>("genPhotonMinPt");
    inputFileNames_ = ps.getParameter<std::vector<std::string> >("inputFileNames");
    runInfoT_ = nullptr;
@@ -896,8 +894,6 @@ void ElectronSkimmer::endRun(edm::Run const& iRun, edm::EventSetup const& iSetup
    edm::Handle<LHERunInfoProduct> lheRunInfo;
    iRun.getByToken(lheRunInfoToken_, lheRunInfo);
    runInfoLHEAvailable_ = lheRunInfo.isValid();
-   if (!runInfoLHEAvailable_ && requireLHE_)
-      throw cms::Exception("ElectronSkimmer") << "requireLHE: no LHERunInfoProduct in run " << iRun.run();
    if (runInfoLHEAvailable_) {
       for (auto h = lheRunInfo->headers_begin(); h != lheRunInfo->headers_end(); ++h) {
          std::string text;
@@ -950,8 +946,6 @@ ElectronSkimmer::fillDescriptions(edm::ConfigurationDescriptions& descriptions) 
    desc.add<edm::InputTag>("lheEvent", edm::InputTag("externalLHEProducer"));
    desc.add<edm::InputTag>("lheRunInfo", edm::InputTag("externalLHEProducer"));
    desc.add<edm::InputTag>("packedGen", edm::InputTag("packedGenParticles"));
-   // Fail the job if an MC event or run has no LHE product (set for samples generated from LHE).
-   desc.add<bool>("requireLHE", false);
    // Prompt status-1 gen photons stored from this pT (GeV) up; below the Zgamma generator threshold of 10 GeV.
    desc.add<double>("genPhotonMinPt", 5.);
    // Input file names, recorded in ntuples/runinfo for provenance.
@@ -1075,12 +1069,10 @@ ElectronSkimmer::analyze(const edm::Event& iEvent, const edm::EventSetup& iSetup
    if (!isData) {
       nt.genwgt_ = genEvtInfoHandle_->weight();
 
-      // LHE provenance: whether the event has an LHE product (externalLHEProducer); requireLHE makes its absence fatal.
+      // LHE provenance: whether the event has an LHE product (externalLHEProducer).
       edm::Handle<LHEEventProduct> lheEvent;
       iEvent.getByToken(lheEventToken_, lheEvent);
       nt.lheAvailable_ = lheEvent.isValid();
-      if (!nt.lheAvailable_ && requireLHE_)
-         throw cms::Exception("ElectronSkimmer") << "requireLHE: no LHEEventProduct in event " << iEvent.id();
 
       // Prompt status-1 gen photons (prunedGenParticles keeps all prompt final-state photons) with pT >=
       // genPhotonMinPt_, and the scalar pT sum of stable hadrons (packedGenParticles without leptons, neutrinos and
