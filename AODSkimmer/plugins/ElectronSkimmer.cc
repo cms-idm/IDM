@@ -17,7 +17,8 @@
 
 #include <algorithm>
 #include "FWCore/Utilities/interface/Exception.h"
-#include <cmath> 
+#include <array>
+#include <cmath>
 #include <map>
 #include <memory>
 #include <limits>
@@ -106,6 +107,9 @@
 
 #include "SimDataFormats/PileupSummaryInfo/interface/PileupSummaryInfo.h"
 #include "SimDataFormats/GeneratorProducts/interface/GenEventInfoProduct.h"
+#include "SimDataFormats/GeneratorProducts/interface/LHEEventProduct.h"
+#include "SimDataFormats/GeneratorProducts/interface/LHERunInfoProduct.h"
+#include "FWCore/Framework/interface/Run.h"
 
 // Run3 updated paths, Run2 used RecoEgamma/EgammaTools/...
 #include "CommonTools/Egamma/interface/EffectiveAreas.h"
@@ -243,6 +247,27 @@ class ElectronSkimmer : public edm::one::EDAnalyzer<edm::one::WatchRuns, edm::on
       edm::EDGetTokenT<vector<reco::Conversion> > conversionsAltToken_;
       edm::EDGetTokenT<edm::TriggerResults> metFilterResultsAltToken_;
       edm::EDGetTokenT<vector<pat::IsolatedTrack> > isoTrackAltToken_;
+
+      // LHE provenance (per-event LHE_available, per-run header record) and prompt gen photons (MC), computed for
+      // every event before the background gate: written to the slim tree (every background event) and to the full
+      // tree (events passing the gate; every signal event). LHE products are absent for Pythia-only samples:
+      // LHE_available = 0 unless requireLHE_, which makes a missing product fatal.
+      bool requireLHE_;
+      double genPhotonMinPt_;
+      std::vector<std::string> inputFileNames_;
+      edm::EDGetTokenT<LHEEventProduct> lheEventToken_;
+      edm::EDGetTokenT<LHERunInfoProduct> lheRunInfoToken_;
+      edm::EDGetTokenT<vector<pat::PackedGenParticle> > packedGenToken_;
+      // Per-run LHE header record (ntuples/runinfo). Runs with the same number in consecutive input files are
+      // merged by the framework (LHERunInfoProduct::mergeProduct keeps one copy of identical headers, tolerates
+      // differing seeds, appends any other differing header), so a card that differs between files shows up as
+      // a second run_card header in the same entry.
+      TTree *runInfoT_;
+      unsigned int runInfoRun_;
+      bool runInfoLHEAvailable_;
+      std::vector<std::string> runInfoHeaderTags_;
+      std::vector<std::string> runInfoHeaderTexts_;
+      std::vector<std::string> runInfoInputFiles_;
 
       // Handles
       edm::Handle<vector<pat::Electron> > recoElectronHandle_;
@@ -695,6 +720,16 @@ ElectronSkimmer::ElectronSkimmer(const edm::ParameterSet& ps)
    if (!nRawTag.label().empty())
       displacedMuonNRawToken_ = consumes<int>(nRawTag);
 
+   requireLHE_ = ps.getParameter<bool>("requireLHE");
+   genPhotonMinPt_ = ps.getParameter<double>("genPhotonMinPt");
+   inputFileNames_ = ps.getParameter<std::vector<std::string> >("inputFileNames");
+   runInfoT_ = nullptr;
+   if (!isData) {
+      lheEventToken_ = mayConsume<LHEEventProduct>(ps.getParameter<edm::InputTag>("lheEvent"));
+      lheRunInfoToken_ = mayConsume<LHERunInfoProduct, edm::InRun>(ps.getParameter<edm::InputTag>("lheRunInfo"));
+      packedGenToken_ = consumes<vector<pat::PackedGenParticle> >(ps.getParameter<edm::InputTag>("packedGen"));
+   }
+
 }
 
 
@@ -802,6 +837,14 @@ bool ElectronSkimmer::passesDisplacedID(const reco::Track& dsaMuon) const {
 void ElectronSkimmer::beginJob()
 {
    outT = fs->make<TTree>("outT", "outT");
+   if (!isData) {
+      runInfoT_ = fs->make<TTree>("runinfo", "runinfo");
+      runInfoT_->Branch("run", &runInfoRun_);
+      runInfoT_->Branch("LHE_available", &runInfoLHEAvailable_);
+      runInfoT_->Branch("headerTags", &runInfoHeaderTags_);
+      runInfoT_->Branch("headerTexts", &runInfoHeaderTexts_);
+      runInfoT_->Branch("inputFiles", &runInfoInputFiles_);
+   }
    nt.isData_ = isData;
    nt.isSignal_ = isSignal;
    nt.SetTree(outT);
@@ -844,7 +887,27 @@ void ElectronSkimmer::endJob() {
    }
 }
 
-void ElectronSkimmer::endRun(edm::Run const& iRun, edm::EventSetup const& iSetup) {}
+void ElectronSkimmer::endRun(edm::Run const& iRun, edm::EventSetup const& iSetup) {
+   if (isData || !runInfoT_) return;
+   runInfoRun_ = iRun.run();
+   runInfoHeaderTags_.clear();
+   runInfoHeaderTexts_.clear();
+   runInfoInputFiles_ = inputFileNames_;
+   edm::Handle<LHERunInfoProduct> lheRunInfo;
+   iRun.getByToken(lheRunInfoToken_, lheRunInfo);
+   runInfoLHEAvailable_ = lheRunInfo.isValid();
+   if (!runInfoLHEAvailable_ && requireLHE_)
+      throw cms::Exception("ElectronSkimmer") << "requireLHE: no LHERunInfoProduct in run " << iRun.run();
+   if (runInfoLHEAvailable_) {
+      for (auto h = lheRunInfo->headers_begin(); h != lheRunInfo->headers_end(); ++h) {
+         std::string text;
+         for (const auto& line : h->lines()) text += line;
+         runInfoHeaderTags_.push_back(h->tag());
+         runInfoHeaderTexts_.push_back(text);
+      }
+   }
+   runInfoT_->Fill();
+}
 
 // ------------ method fills 'descriptions' with the allowed parameters for the module  ------------
 void
@@ -883,6 +946,16 @@ ElectronSkimmer::fillDescriptions(edm::ConfigurationDescriptions& descriptions) 
    desc.add<edm::InputTag>("pileups", edm::InputTag("slimmedAddPileupInfo"));
    desc.add<edm::InputTag>("rho", edm::InputTag("fixedGridRhoFastjetAll"));   
    desc.add<edm::InputTag>("genParticle",edm::InputTag("prunedGenParticles"));
+   // LHE provenance and prompt gen photons (MC)
+   desc.add<edm::InputTag>("lheEvent", edm::InputTag("externalLHEProducer"));
+   desc.add<edm::InputTag>("lheRunInfo", edm::InputTag("externalLHEProducer"));
+   desc.add<edm::InputTag>("packedGen", edm::InputTag("packedGenParticles"));
+   // Fail the job if an MC event or run has no LHE product (set for samples generated from LHE).
+   desc.add<bool>("requireLHE", false);
+   // Prompt status-1 gen photons stored from this pT (GeV) up; below the Zgamma generator threshold of 10 GeV.
+   desc.add<double>("genPhotonMinPt", 5.);
+   // Input file names, recorded in ntuples/runinfo for provenance.
+   desc.add<std::vector<std::string> >("inputFileNames", {});
    desc.add<edm::InputTag>("genJet",edm::InputTag("slimmedGenJets"));
    desc.add<edm::InputTag>("genMET",edm::InputTag("genMetTrue"));
    desc.add<edm::InputTag>("primaryVertex",edm::InputTag("offlineSlimmedPrimaryVertices"));
@@ -1001,6 +1074,43 @@ ElectronSkimmer::analyze(const edm::Event& iEvent, const edm::EventSetup& iSetup
    // Gen weight & gen pileup truth (event-level, always filled for MC regardless of the background preselection below)
    if (!isData) {
       nt.genwgt_ = genEvtInfoHandle_->weight();
+
+      // LHE provenance: whether the event has an LHE product (externalLHEProducer); requireLHE makes its absence fatal.
+      edm::Handle<LHEEventProduct> lheEvent;
+      iEvent.getByToken(lheEventToken_, lheEvent);
+      nt.lheAvailable_ = lheEvent.isValid();
+      if (!nt.lheAvailable_ && requireLHE_)
+         throw cms::Exception("ElectronSkimmer") << "requireLHE: no LHEEventProduct in event " << iEvent.id();
+
+      // Prompt status-1 gen photons (prunedGenParticles keeps all prompt final-state photons) with pT >=
+      // genPhotonMinPt_, and the scalar pT sum of stable hadrons (packedGenParticles without leptons, neutrinos and
+      // photons) in cones of 0.05, 0.1, 0.2, 0.3, 0.4 around each, for a Frixione-type isolation profile.
+      edm::Handle<vector<pat::PackedGenParticle> > packedGen;
+      iEvent.getByToken(packedGenToken_, packedGen);
+      for (size_t ig = 0; ig < genParticleHandle_->size(); ig++) {
+         const auto& g = genParticleHandle_->at(ig);
+         if (g.pdgId() != 22 || g.status() != 1 || !g.isPromptFinalState() || g.pt() < genPhotonMinPt_) continue;
+         std::array<double, 5> iso = {{0., 0., 0., 0., 0.}};
+         constexpr std::array<double, 5> cones = {{0.05, 0.1, 0.2, 0.3, 0.4}};
+         for (const auto& pg : *packedGen) {
+            const int a = std::abs(pg.pdgId());
+            if (a == 22 || (a >= 11 && a <= 16)) continue;
+            const double dr = reco::deltaR(g.eta(), g.phi(), pg.eta(), pg.phi());
+            for (size_t k = 0; k < cones.size(); k++)
+               if (dr < cones[k]) iso[k] += pg.pt();
+         }
+         nt.genPromptPhotonGenParticleIdx_.push_back(ig);
+         nt.genPromptPhotonPt_.push_back(g.pt());
+         nt.genPromptPhotonEta_.push_back(g.eta());
+         nt.genPromptPhotonPhi_.push_back(g.phi());
+         nt.genPromptPhotonFromHardProcess_.push_back(g.fromHardProcessFinalState());
+         nt.genPromptPhotonHadIso005_.push_back(iso[0]);
+         nt.genPromptPhotonHadIso01_.push_back(iso[1]);
+         nt.genPromptPhotonHadIso02_.push_back(iso[2]);
+         nt.genPromptPhotonHadIso03_.push_back(iso[3]);
+         nt.genPromptPhotonHadIso04_.push_back(iso[4]);
+      }
+      nt.nGenPromptPhoton_ = nt.genPromptPhotonPt_.size();
       for (const auto & pileupInfo : *pileupInfosHandle_) {
          if (pileupInfo.getBunchCrossing() == 0) {
             nt.genpuobs_ = pileupInfo.getPU_NumInteractions();

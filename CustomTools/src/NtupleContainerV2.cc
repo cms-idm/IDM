@@ -1003,6 +1003,18 @@ void NtupleContainerV2::CreateTreeBranches() {
         outT->Branch("genWgt", &genwgt_);
         outT->Branch("genPU_obs", &genpuobs_);
         outT->Branch("genPU_true", &genputrue_);
+        outT->Branch("LHE_available", &lheAvailable_);
+        outT->Branch("nGenPromptPhoton", &nGenPromptPhoton_);
+        outT->Branch("GenPromptPhoton_genParticleIdx", &genPromptPhotonGenParticleIdx_);
+        outT->Branch("GenPromptPhoton_pt", &genPromptPhotonPt_);
+        outT->Branch("GenPromptPhoton_eta", &genPromptPhotonEta_);
+        outT->Branch("GenPromptPhoton_phi", &genPromptPhotonPhi_);
+        outT->Branch("GenPromptPhoton_fromHardProcess", &genPromptPhotonFromHardProcess_);
+        outT->Branch("GenPromptPhoton_hadIso005", &genPromptPhotonHadIso005_);
+        outT->Branch("GenPromptPhoton_hadIso01", &genPromptPhotonHadIso01_);
+        outT->Branch("GenPromptPhoton_hadIso02", &genPromptPhotonHadIso02_);
+        outT->Branch("GenPromptPhoton_hadIso03", &genPromptPhotonHadIso03_);
+        outT->Branch("GenPromptPhoton_hadIso04", &genPromptPhotonHadIso04_);
         outT->Branch("nGenJet",&nGenJet_);
         outT->Branch("GenJet_pt", &genJetPt_);
         outT->Branch("GenJet_eta", &genJetEta_);
@@ -1445,6 +1457,18 @@ void NtupleContainerV2::CreateSlimTreeBranches() {
         outT_slim->Branch("GenPromptLep_nEle",&nGenPromptEle_);
         outT_slim->Branch("GenPromptLep_nMu",&nGenPromptMu_);
         outT_slim->Branch("GenPromptLep_nTau",&nGenPromptTau_);
+        outT_slim->Branch("LHE_available", &lheAvailable_);
+        outT_slim->Branch("nGenPromptPhoton", &nGenPromptPhoton_);
+        outT_slim->Branch("GenPromptPhoton_genParticleIdx", &genPromptPhotonGenParticleIdx_);
+        outT_slim->Branch("GenPromptPhoton_pt", &genPromptPhotonPt_);
+        outT_slim->Branch("GenPromptPhoton_eta", &genPromptPhotonEta_);
+        outT_slim->Branch("GenPromptPhoton_phi", &genPromptPhotonPhi_);
+        outT_slim->Branch("GenPromptPhoton_fromHardProcess", &genPromptPhotonFromHardProcess_);
+        outT_slim->Branch("GenPromptPhoton_hadIso005", &genPromptPhotonHadIso005_);
+        outT_slim->Branch("GenPromptPhoton_hadIso01", &genPromptPhotonHadIso01_);
+        outT_slim->Branch("GenPromptPhoton_hadIso02", &genPromptPhotonHadIso02_);
+        outT_slim->Branch("GenPromptPhoton_hadIso03", &genPromptPhotonHadIso03_);
+        outT_slim->Branch("GenPromptPhoton_hadIso04", &genPromptPhotonHadIso04_);
     }
 }
 
@@ -1455,6 +1479,20 @@ void NtupleContainerV2::ClearTreeBranches() {
     }
 
     METFiltersFailBits_ = 0;
+
+    // LHE provenance flag and prompt gen photons
+    lheAvailable_ = false;
+    nGenPromptPhoton_ = 0;
+    genPromptPhotonGenParticleIdx_.clear();
+    genPromptPhotonPt_.clear();
+    genPromptPhotonEta_.clear();
+    genPromptPhotonPhi_.clear();
+    genPromptPhotonFromHardProcess_.clear();
+    genPromptPhotonHadIso005_.clear();
+    genPromptPhotonHadIso01_.clear();
+    genPromptPhotonHadIso02_.clear();
+    genPromptPhotonHadIso03_.clear();
+    genPromptPhotonHadIso04_.clear();
 
     // Gen particles
 

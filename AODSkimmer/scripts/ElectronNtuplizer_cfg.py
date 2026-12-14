@@ -113,6 +113,12 @@ options.register('muonSource',
         "slimmedDisplacedMuons (standard MiniAOD; cleaner useSlimmed mode: originalIndex and nRaw then refer to the "
         "filtered slimmed collection).")
 
+options.register('requireLHE',
+        False,
+        VarParsing.VarParsing.multiplicity.singleton,
+        VarParsing.VarParsing.varType.bool,
+        "MC only: fail if an event or run has no externalLHEProducer LHE product (set for samples generated from LHE).")
+
 options.parseArguments()
 
 # selectionMode (and its associated knobs, metThreshold/hltSelectionPaths) only gate the
@@ -372,6 +378,8 @@ process.ntuples = ElectronSkimmer.clone(
     metThreshold = cms.double(options.metThreshold),
     hltSelectionPaths = cms.vstring(options.hltSelectionPaths),
     slimOutfile = cms.string(options.slimOutfile),
+    requireLHE = cms.bool(options.requireLHE),
+    inputFileNames = cms.vstring(options.inputFiles),
     metFilters = cms.vstring(metFilters),
     triggerPaths = cms.vstring(triggerPaths),
     effAreasConfigFile = cms.FileInPath(effAreaInputPath),

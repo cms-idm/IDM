@@ -53,6 +53,20 @@ public:
     int genpuobs_;
     int genputrue_;
 
+    // LHE provenance flag and prompt gen photons (MC, every event: full and slim trees)
+    bool lheAvailable_;
+    int nGenPromptPhoton_;
+    vector<int> genPromptPhotonGenParticleIdx_;
+    vector<float> genPromptPhotonPt_;
+    vector<float> genPromptPhotonEta_;
+    vector<float> genPromptPhotonPhi_;
+    vector<bool> genPromptPhotonFromHardProcess_;
+    vector<float> genPromptPhotonHadIso005_;
+    vector<float> genPromptPhotonHadIso01_;
+    vector<float> genPromptPhotonHadIso02_;
+    vector<float> genPromptPhotonHadIso03_;
+    vector<float> genPromptPhotonHadIso04_;
+
     // All gen particles. This is the single complete gen-particle collection.
     int nGen_;
     vector<int> genID_;
