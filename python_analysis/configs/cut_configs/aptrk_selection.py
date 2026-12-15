@@ -7,7 +7,8 @@ try:
 except ModuleNotFoundError:  # run with ../analysisTools/ on sys.path (e.g. trainBDT/skimmerTools)
     from analysisSubroutines import getBtagWPs, hasGoodVertex, getBDTscore_kfold
 
-# k-fold merged-electron BDT (trainBDT/step2_trainBDT.py, feature set merged1). Note: any module-level name containing "cut" is picked up as a cut
+# k-fold BDT (trainBDT/step2_trainBDT.py). Still the old merged-electron model (feature set merged3), unused while
+# the BDT cut is disabled -- replace with the aptrk model once trained. Note: any module-level name containing "cut" is picked up as a cut
 bdt_json = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../trainBDT/models/variables_BDTNov5_merged3_aptrkNov2.json')
 # key of this selection's threshold in the model JSON's thres_opt (written by trainBDT/step3_optimizeThreshold.py)
 sel_name = os.path.splitext(os.path.basename(__file__))[0]
@@ -123,17 +124,21 @@ def cut8(events, info):
     
 def cut9(events, info):
     name = 'cut9'
-    desc = r'has good merged candidate (v1_Oct2026)'
+    desc = r'has good aptrk candidate'
     plots = True
 
-    # merged_candidates/best_merged are set by computeMergedVars using the
-    # processor's good_merged version (default v1_Oct2026), which covers e/jet
-    # isolation, min$\Delta\phi(e, j) > 1$, cos$\Delta\phi(e, p_T^{miss}) > 0.4$,
-    # $|d_{xy}| > 0.001$cm, log$|d_{xy}/d_z| > -2$ and track $\chi^2 < 15$.
-    cut = events.nMergedCandidates > 0
+    # aptrk_candidates/best_aptrk are set by computeAptrkVars using the
+    # processor's aptrk_vers (default v1_Nov2026), which covers e/e isolation
+    # (dR > 0.2), e/jet isolation (dR > 0.4), cos$\Delta\phi(e, p_T^{miss}) > 0.4$,
+    # $|d_{xy}| > 0.0005$cm, log$|d_{xy}/d_z| > -3$ and track $\chi^2 < 15$.
+    cut = events.nAptrkCandidates > 0
     return events[cut], name, desc, plots
 
-def cut10(events, info):
+# BDT cut, DISABLED until an aptrk BDT is trained: bdt_json is still the merged-electron
+# model, whose mele_* inputs were read from events.best_merged (no longer computed). To
+# re-enable, point bdt_json at the aptrk model and rename this back to cut10 (the name must
+# not contain "cut" while disabled, or the analyzer picks it up as a cut).
+def _bdt10_disabled(events, info):
     name = "cut10"
     desc = "BDT score > optimized threshold"
     plots = True
@@ -142,7 +147,7 @@ def cut10(events, info):
     if sel_name not in vars_dict.get('thres_opt', {}):
         raise KeyError(f'{bdt_json} has no thres_opt["{sel_name}"]; run trainBDT/step3_optimizeThreshold.py with cut_config = {sel_name}.py')
     thres = vars_dict['thres_opt'][sel_name]['value']
-    # BDT inputs are read from events.best_merged, which every event has after cut9
+    # BDT inputs are read from the selected candidate, which every event has after cut9
     events['BDTScore'] = getBDTscore_kfold(events, bdt_json)
     cut = events.BDTScore > thres
     return events[cut], name, desc, plots

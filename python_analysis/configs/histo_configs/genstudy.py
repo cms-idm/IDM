@@ -26,6 +26,9 @@ ee_ctau      = Regular(50, 0, 1000,   name="ctau",   label=r"$c\tau$ (mm)")
 ee_ctau_pr   = Regular(50, 0, 500,    name="ctau",   label=r"$c\tau$ (mm)")
 ee_met_dphi  = Regular(50, 0, 0.5,    name="dphi",   label=r"$\Delta \phi$")
 met_pt       = Regular(40, 0, 400,    name="met_pt", label="$p_T^{miss}$ (GeV)")
+ele_pt_asym  = Regular(50, 0, 1,      name="asym",   label=r"$(p_T^{lead} - p_T^{sublead})/(p_T^{lead} + p_T^{sublead})$")
+ecal_dr      = Regular(50, 0, 1,      name='dr',     label=r"$\Delta R_{ECAL}$")
+ecal_dr_log  = Regular(50, 1e-5, 10,  name='dr',     label=r"$\Delta R_{ECAL}$", transform=transform.log)
 
 # --- axes for vertex-offset diagnostics ---
 # Floor is set far below any physical scale (down to 1e-9 cm) so that a
@@ -50,6 +53,13 @@ def make_histograms():
         "gen_subleading_ele_lxy_log" :   Hist(samp, cut, lxy_log,   storage=hist.storage.Weight()),
         "gen_leading_ele_vz" :       Hist(samp, cut, vz_coarse,     storage=hist.storage.Weight()),
         "gen_subleading_ele_vz" :    Hist(samp, cut, vz_coarse,     storage=hist.storage.Weight()),
+        "gen_ele_pt_asym" :          Hist(samp, cut, ele_pt_asym,   storage=hist.storage.Weight()),
+        # dR at the ECAL entrance (gen ecalEta/ecalPhi vs AllLptElectron ecalEta/ecalPhi)
+        # from each gen electron to the nearest AllLptElectron
+        "gen_leading_ele_ecal_dr_nearest_alllpt" :        Hist(samp, cut, ecal_dr,     storage=hist.storage.Weight()),
+        "gen_subleading_ele_ecal_dr_nearest_alllpt" :     Hist(samp, cut, ecal_dr,     storage=hist.storage.Weight()),
+        "gen_leading_ele_ecal_dr_nearest_alllpt_log" :    Hist(samp, cut, ecal_dr_log, storage=hist.storage.Weight()),
+        "gen_subleading_ele_ecal_dr_nearest_alllpt_log" : Hist(samp, cut, ecal_dr_log, storage=hist.storage.Weight()),
         "gen_diele_dR" :             Hist(samp, cut, ee_dr,         storage=hist.storage.Weight()),
         "gen_diele_dR_log" :         Hist(samp, cut, ee_dr_log,     storage=hist.storage.Weight()),
         "gen_diele_mass" :           Hist(samp, cut, ee_mass,       storage=hist.storage.Weight()),
@@ -84,6 +94,18 @@ def make_histograms():
     return histograms
 
 subroutines = []
+
+def _ecal_dr_nearest(gen, reco):
+    """Per event: dR at the ECAL entrance from one gen electron (flat record) to the nearest
+    reco electron in `reco` (jagged), both using ecalEta/ecalPhi. Gen or reco propagations
+    that failed (ecalSuccess False, or NaN e.g. reco with no track) are dropped; events with
+    no usable reco electron (or a failed gen propagation) give None."""
+    reco = reco[(reco.ecalSuccess > 0) & ~np.isnan(reco.ecalEta) & ~np.isnan(reco.ecalPhi)]
+    dphi = (gen.ecalPhi - reco.ecalPhi + np.pi) % (2*np.pi) - np.pi
+    dr = np.sqrt((gen.ecalEta - reco.ecalEta)**2 + dphi**2)
+    min_dr = ak.min(dr, axis=1)
+    gen_ok = (gen.ecalSuccess > 0) & ~np.isnan(gen.ecalEta) & ~np.isnan(gen.ecalPhi)
+    return ak.mask(min_dr, gen_ok)
 
 def fillHistos(events, hists, samp, cut, info, sum_wgt=1):
     wgt = events.eventWgt/sum_wgt
@@ -137,6 +159,19 @@ def fillHistos(events, hists, samp, cut, info, sum_wgt=1):
         hists["gen_subleading_ele_lxy_log" ].fill(samp = samp, cut = cut, lxy = lxy_subleading, weight = wgt)
         hists["gen_leading_ele_vz"     ].fill(samp = samp, cut = cut, vz = lead_vz, weight = wgt)
         hists["gen_subleading_ele_vz"  ].fill(samp = samp, cut = cut, vz = sub_vz, weight = wgt)
+
+        pt_asym = (lead_pt - sub_pt) / (lead_pt + sub_pt)
+        hists["gen_ele_pt_asym"        ].fill(samp = samp, cut = cut, asym = pt_asym, weight = wgt)
+
+        dr_ele = _ecal_dr_nearest(gen_ele, events.AllLptElectron)
+        dr_pos = _ecal_dr_nearest(gen_pos, events.AllLptElectron)
+        for tag, dr in [('leading',    ak.where(ele_leads, dr_ele, dr_pos)),
+                        ('subleading', ak.where(ele_leads, dr_pos, dr_ele))]:
+            ok = ~ak.is_none(dr)
+            dr_ok = ak.to_numpy(dr[ok])
+            wgt_ok = ak.to_numpy(wgt[ok])
+            hists[f"gen_{tag}_ele_ecal_dr_nearest_alllpt"    ].fill(samp = samp, cut = cut, dr = dr_ok, weight = wgt_ok)
+            hists[f"gen_{tag}_ele_ecal_dr_nearest_alllpt_log"].fill(samp = samp, cut = cut, dr = dr_ok, weight = wgt_ok)
 
         # old, flawed calculation: gen ee vertex relative to the reco PV instead of the true chi2 production vertex
         lxy_flawed = np.sqrt((events.genEE.vx - events.PV.x)**2 + (events.genEE.vy - events.PV.y)**2)

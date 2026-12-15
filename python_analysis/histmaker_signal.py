@@ -19,8 +19,8 @@ import glob
 
 # ---- SETTINGS ----
 vers = 'Nov2026'
-cuts = 'an'
-hists = 'ptmiss'
+cuts = 'anabrv'
+hists = 'aptrkmotiv'
 
 
 # ---- FILES ----

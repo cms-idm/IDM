@@ -39,6 +39,9 @@ _dphi_truth = Regular(100, 1e-4, 1, name='dphi_truth', label=r'Truth $\Delta\phi
 _dphi_truth_genmet = Regular(100, 1e-4, 1, name='dphi_truth_genmet', label=r'Truth $\Delta\phi(ee, p_{T}^{miss,gen})$', transform=_LOG)
 
 _lxyEst_zoom_fine = Regular(100, 1e-4, 40, name='lxyEst', label=r'$d_{xy}\sin(\Delta\phi(e, p_{T}^{miss}))$ (cm)', transform=_LOG)
+# mele_gen_lxy_vs_lxyEst axes, same binning as lxyestcheck.py's gen_lxy_vs_reco_lxyest
+_lxy_log_2d    = Regular(60, 1e-4, 1e2, name='lxy',    label=r'$L_{xy}$ (cm)', transform=_LOG)
+_lxyEst_log_2d = Regular(70, 1e-4, 1e3, name='lxyEst', label=r'$|d_{xy}|/\sin(\Delta\phi(e, p_{T}^{miss}))$ (cm)', transform=_LOG)
 
 _dphi_genee_chi2   = Regular(100, 1e-4, 1, name='dphi_genee_chi2',   label=r'Truth $\Delta\phi(ee, \chi_2)$', transform=_LOG)
 _dphi_chi2_genmet  = Regular(100, 1e-4, 1, name='dphi_chi2_genmet',  label=r'Truth $\Delta\phi(\chi_2, p_{T}^{miss,gen})$', transform=_LOG)
@@ -130,7 +133,7 @@ def make_histograms():
         samp, cut, _dphi_reco, _dphi_truth_genmet, storage=hist.storage.Weight()
     )
     histograms['mele_gen_lxy_vs_lxyEst'] = Hist(
-        samp, cut, _lxy_log, _lxyEst_zoom_fine, storage=hist.storage.Weight()
+        samp, cut, _lxy_log_2d, _lxyEst_log_2d, storage=hist.storage.Weight()
     )
     histograms['mele_dphi_recoMET_vs_genMET'] = Hist(
         samp, cut, _ee_met_dphi_log, storage=hist.storage.Weight()
@@ -187,14 +190,26 @@ def fillHistos(events, hists, samp, cut, info, sum_wgt=1):
     # ── Photon / OOT-photon / track / conversion matching to gen ─────────────
     # (Needed to determine whether either gen has a non-electron alternative,
     # which excludes the event from the merged-electron category.)
+    # Not all ntuple eras have a Conversion branch / IsoTrack_charge -- treat
+    # them as empty / charge 0 so those vetoes never fire.
+    if 'Conversion' in events.fields:
+        convs = events.Conversion
+    else:
+        _empty = ak.unflatten(np.zeros(0), np.zeros(len(events), dtype=np.int64))
+        convs = ak.zip({'eta': _empty, 'phi': _empty, 'pt': _empty})
+    if 'charge' in events.IsoTrack.fields:
+        _trk_charge = events.IsoTrack.charge
+    else:
+        _trk_charge = ak.zeros_like(events.IsoTrack.pt, dtype=np.int64)
+
     _pho_dr_ge  = _dr(events.Photon.eta,     events.Photon.phi,     events.GenEle.eta, events.GenEle.phi)
     _pho_dr_gp  = _dr(events.Photon.eta,     events.Photon.phi,     events.GenPos.eta, events.GenPos.phi)
     _oot_dr_ge  = _dr(events.ootPhoton.eta,  events.ootPhoton.phi,  events.GenEle.eta, events.GenEle.phi)
     _oot_dr_gp  = _dr(events.ootPhoton.eta,  events.ootPhoton.phi,  events.GenPos.eta, events.GenPos.phi)
     _trk_dr_ge  = _dr(events.IsoTrack.eta,   events.IsoTrack.phi,   events.GenEle.eta, events.GenEle.phi)
     _trk_dr_gp  = _dr(events.IsoTrack.eta,   events.IsoTrack.phi,   events.GenPos.eta, events.GenPos.phi)
-    _conv_dr_ge = _dr(events.Conversion.eta, events.Conversion.phi, events.GenEle.eta, events.GenEle.phi)
-    _conv_dr_gp = _dr(events.Conversion.eta, events.Conversion.phi, events.GenPos.eta, events.GenPos.phi)
+    _conv_dr_ge = _dr(convs.eta,             convs.phi,             events.GenEle.eta, events.GenEle.phi)
+    _conv_dr_gp = _dr(convs.eta,             convs.phi,             events.GenPos.eta, events.GenPos.phi)
 
     _pho_pt_ge  = _pt_rel(events.Photon.pt,     events.GenEle.pt)
     _pho_pt_gp  = _pt_rel(events.Photon.pt,     events.GenPos.pt)
@@ -202,19 +217,19 @@ def fillHistos(events, hists, samp, cut, info, sum_wgt=1):
     _oot_pt_gp  = _pt_rel(events.ootPhoton.pt,  events.GenPos.pt)
     _trk_pt_ge  = _pt_rel(events.IsoTrack.pt,   events.GenEle.pt)
     _trk_pt_gp  = _pt_rel(events.IsoTrack.pt,   events.GenPos.pt)
-    _conv_pt_ge = _pt_rel(events.Conversion.pt, events.GenEle.pt)
-    _conv_pt_gp = _pt_rel(events.Conversion.pt, events.GenPos.pt)
+    _conv_pt_ge = _pt_rel(convs.pt,             events.GenEle.pt)
+    _conv_pt_gp = _pt_rel(convs.pt,             events.GenPos.pt)
 
     _ge_any = (
         ak.any((_pho_dr_ge  < 0.1) & _pho_pt_ge,                                  axis=1) |
         ak.any((_oot_dr_ge  < 0.1) & _oot_pt_ge,                                  axis=1) |
-        ak.any((_trk_dr_ge  < 0.1) & (events.IsoTrack.charge == -1) & _trk_pt_ge, axis=1) |
+        ak.any((_trk_dr_ge  < 0.1) & (_trk_charge == -1)            & _trk_pt_ge, axis=1) |
         ak.any((_conv_dr_ge < 0.1) & _conv_pt_ge,                                 axis=1)
     )
     _gp_any = (
         ak.any((_pho_dr_gp  < 0.1) & _pho_pt_gp,                                  axis=1) |
         ak.any((_oot_dr_gp  < 0.1) & _oot_pt_gp,                                  axis=1) |
-        ak.any((_trk_dr_gp  < 0.1) & (events.IsoTrack.charge == +1) & _trk_pt_gp, axis=1) |
+        ak.any((_trk_dr_gp  < 0.1) & (_trk_charge == +1)            & _trk_pt_gp, axis=1) |
         ak.any((_conv_dr_gp < 0.1) & _conv_pt_gp,                                 axis=1)
     )
 

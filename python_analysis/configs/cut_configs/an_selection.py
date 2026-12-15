@@ -3,9 +3,9 @@ import awkward as ak
 import json
 import os
 try:
-    from analysisTools.analysisSubroutines import getBtagWPs, hasGoodVertex, getBDTscore_kfold
+    from analysisTools.analysisSubroutines import getBtagWPs, hasGoodLptVertex, getBDTscore_kfold
 except ModuleNotFoundError:  # run with ../analysisTools/ on sys.path (e.g. trainBDT/skimmerTools)
-    from analysisSubroutines import getBtagWPs, hasGoodVertex, getBDTscore_kfold
+    from analysisSubroutines import getBtagWPs, hasGoodLptVertex, getBDTscore_kfold
 
 # k-fold BDT (trainBDT/BDTutils_kfold.train_bdt). Note: any module-level name containing "cut" is picked up as a cut
 bdt_json = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../trainBDT/models/variables_BDT_AN_TestOct28.json')
@@ -121,7 +121,7 @@ def cut8(events, info):
     return events[cut], name, desc, plots
     
 def cut9(events, info):
-    events = hasGoodVertex(events, info)
+    events = hasGoodLptVertex(events, info)
     name = 'cut9' 
     desc = 'Has Good ee Vertex' 
     plots = True 
@@ -131,21 +131,21 @@ def cut10(events,info):
     name = "cut10"
     desc = "SV(ee) OSSF"
     plots = False
-    cut = events.sel_vtx.sign == -1
+    cut = events.sel_lptvtx.sign == -1
     return events[cut], name, desc, plots
 
 def cut11(events,info):
     name = "cut11"
     desc = r"SV(ee) $cos(\theta_{coll}) > 0.4$"
     plots = False
-    cut = events.sel_vtx.cos_collinear > 0.4
+    cut = events.sel_lptvtx.cos_collinear > 0.4
     return events[cut], name, desc, plots
 
 def cut12(events,info):
     name = "cut12"
     desc = r"SV(ee) $\chi^2/ndf < 3$"
     plots = False
-    cut = events.sel_vtx.reduced_chi2 < 3.
+    cut = events.sel_lptvtx.reduced_chi2 < 3.
     return events[cut], name, desc, plots
 
 def cut13(events, info):

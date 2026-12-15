@@ -8,19 +8,20 @@ import hist
 import numpy as np
 import awkward as ak
 
-# "Appearing track" selection: probes single displaced-electron reconstruction
-# (as opposed to the merged-electron category in mergedcats.py/mergedeles.py,
-# which requires two nearby gen electrons collapsing into one reco electron).
-# The plotted electron is events.best_merged: the one merged-electron
-# candidate per event picked by selectBestMergedCandidate from
-# events.merged_candidates (defineGoodMergedCandidates, run for every chunk by
-# computeMergedVars with the processor's good_merged version) -- i.e. the same
-# electron the aptrk_selection.py cuts act on. Events without one are skipped.
-# Works for both signal and background; the isMerged flag (signal only, from
-# AllLptElectron.is_merged -- computeMergedCatVars in
-# analysisTools/analysisSubroutines.py, registered below via `subroutines`)
-# additionally tags whether the selected electron individually qualifies as a
-# genuine merged electron under the mergedcats.py definition.
+# "Appearing track" study: reconstruction of the gen-truth aptrk electron,
+# signal only. That electron is the AllLptElectron flagged isGenAptrk by
+# setEventTruthCats (analysisTools/analysisSubroutines.py, run for every
+# signal chunk by computeExtraVariables): good for one gen (truth-matched, pT
+# within 100%, same charge), with the other gen matched to no other
+# AllLptElectron and to no Photon besides the electron's own ECAL cluster, in
+# an event whose priority-ordered truth_category is 'aptrk' (not vertexed or
+# resolved). One electron per event is plotted: the first flagged one, if
+# more than one is flagged (e.g. two electrons both good for the same gen
+# while the other gen is unmatched).
+#
+# ATgm_*: that gen-truth aptrk electron.
+# AT_*  : (not booked yet) the selected reco aptrk candidate. Waits on
+#         events.best_aptrk, which isn't defined yet.
 
 _LOG = hist.axis.transform.log
 
@@ -79,8 +80,8 @@ _dRjFine    = Regular(100, 0, 2,  name='drj',      label=r'Min $\Delta R(e, j)$ 
 _ptRatioJ   = Regular(40,  0, 2,  name='ptRatioJ', label=r'$p_T(e)/p_T(j_{\mathrm{nearest}})$')
 
 # Self-jet veto for the ATgm_* jet quantities: a PFJet with dR(e, j) < 0.1 and
-# pT(e)/pT(j) > 0.3 is taken to be the merged electron itself clustered into a
-# jet, and is ignored. Same definition as defineGoodMergedCandidates
+# pT(e)/pT(j) > 0.3 is taken to be the electron itself clustered into a jet,
+# and is ignored. Same thresholds as defineGoodMergedCandidates
 # (analysisTools/analysisSubroutines.py).
 _SELF_JET_DR     = 0.1
 _SELF_JET_PTFRAC = 0.3
@@ -116,24 +117,8 @@ _lxyEst_log = Regular(80, 1e-8, 100, name='lxyEst', label=r'$d_{xy}/\sin(\Delta\
 # the base. A tiny epsilon guards the dz denominator against division by zero.
 _log10dxydz = Regular(80, -5, 3, name='log10dxydz', label=r'$\log_{10}(d_{xy}/d_{z})$')
 
-# Tags the selected electron's relationship to the event's gen-matched merged
-# electron (signal only, via AllLptElectron.is_merged -- see fillHistos
-# below); always 'n/a' for background since there's no gen truth to check
-# against.
-#   mergedSelected    -- the event has a gen-matched merged electron and it IS
-#                        the selected reco candidate.
-#   mergedNotSelected -- the event has a gen-matched merged electron, but the
-#                        selected reco candidate is a different electron.
-#   notMerged         -- the event has no gen-matched merged electron at all.
-isMerged = StrCategory(
-    ['mergedSelected', 'mergedNotSelected', 'notMerged', 'n/a'],
-    name='isMerged', label='Genuine Merged Electron (signal only)',
-)
-
-# (field_name_on_AllLptElectron, hist_axis) -- same reco variables used for
-# the merged-electron category in mergedcats.py/mergedeles.py, so this config
-# fills the full set needed to assess single displaced-electron reconstruction
-# on equal footing.
+# (field_name_on_AllLptElectron, hist_axis) -- the reco variables used to
+# assess single displaced-electron reconstruction.
 _ELE_HISTS = [
     ('pt',                  ele_pt),
     ('eta',                 ele_eta),
@@ -188,37 +173,28 @@ _ELE_HISTS = [
     ('HoverE',              _HoE),
     ('abs1overEm1overP',    _invEmP),
     ('expMissingInnerHits', _missHits),
-    #('IDscore',             ele_id),
 ]
 
 # Fields that are filled as np.abs(...) (signed in the ntuple, unsigned on
-# the axis) -- mirrors the mele_*/res_* convention in mergedcats.py.
+# the axis).
 _ABS_FIELDS = {'vxy', 'vz', 'dxy', 'dz'}
 
-# 'ID' and 'IDscore' both read the same underlying 'ID' field (mirrors
-# mergedcats.py's mele_ID/mele_IDscore, which both pull from me.ID).
-_FIELD_ALIASES = {'IDscore': 'ID'}
-
-def _fill_single(hists, prefix, obj, evt_weight, samp, cut, field_hists, cat_kw):
+def _fill_single(hists, prefix, obj, evt_weight, samp, cut, field_hists):
     """Fill `{prefix}_{field}` hists with one (already-selected, non-jagged)
-    reco electron per event. `cat_kw` holds any extra category-axis values
-    (e.g. {'isMerged': labels} for the AT_* hists, {} for ATgm_*).
+    reco electron per event.
     """
     for field, axis in field_hists:
-        val = getattr(obj, _FIELD_ALIASES.get(field, field))
+        val = getattr(obj, field)
         if field in _ABS_FIELDS:
             val = np.abs(val)
         hists[f'{prefix}_{field}'].fill(
-            samp=samp, cut=cut, weight=evt_weight, **cat_kw,
-            **{axis.name: val},
+            samp=samp, cut=cut, weight=evt_weight, **{axis.name: val},
         )
 
-def _book(histograms, prefix, cat_axes):
-    """Book the full set of `{prefix}_*` hists with extra category axes
-    `cat_axes` inserted between (samp, cut) and the variable axis/axes.
-    """
+def _book(histograms, prefix):
+    """Book the full set of `{prefix}_*` hists (samp, cut, variable axis/axes)."""
     def _h(*axes):
-        return Hist(samp, cut, *cat_axes, *axes, storage=hist.storage.Weight())
+        return Hist(samp, cut, *axes, storage=hist.storage.Weight())
     for field, axis in _ELE_HISTS:
         histograms[f'{prefix}_{field}'] = _h(axis)
 
@@ -237,18 +213,16 @@ def _book(histograms, prefix, cat_axes):
 
 def make_histograms():
     histograms = {}
-    # AT_*: the selected candidate (events.best_merged), signal + background,
-    # split by its relationship to the gen-matched merged electron.
-    _book(histograms, 'AT', [isMerged])
-    # ATgm_*: the gen-matched merged electron itself (AllLptElectron with
-    # isGenMerged), signal only, for every event that has one -- regardless of
-    # whether a best_merged candidate exists or which electron it is.
-    _book(histograms, 'ATgm', [])
+    # ATgm_*: the gen-truth aptrk electron (AllLptElectron with isGenAptrk),
+    # signal only.
+    _book(histograms, 'ATgm')
     histograms['ATgm_mindRj_vs_ptRatioJ'] = Hist(samp, cut, _dRjFine, _ptRatioJ,
                                                  storage=hist.storage.Weight())
     return histograms
 
-subroutines = ['computeMergedCatVars']
+# isGenAptrk is set by setEventTruthCats inside computeExtraVariables, which
+# the processor always runs, so no extra subroutine is needed.
+subroutines = []
 
 def _dphi(a, b):
     d = np.abs(a - b)
@@ -304,14 +278,14 @@ def _veto_self_jets(ele, jets):
     ele = ak.with_field(ele, ak.fill_none(ak.firsts(_dr(ele.eta, ele.phi, lead.eta, lead.phi)), 999), 'dRj0')
     return ele, kept
 
-def _fill_all(hists, prefix, evts, ele, jets, wgt, samp, cut, cat_kw):
+def _fill_all(hists, prefix, evts, ele, jets, wgt, samp, cut):
     """Fill every `{prefix}_*` hist booked by _book, for one electron per
     event (`ele`, already passed through _add_derived) in events `evts`.
     `jets` is the PFJet collection used for the event-level jet quantities
     (leading-jet pT, HT, nJets).
     """
     # ── Reco-quantity fills ────────────────────────────────────────────────
-    _fill_single(hists, prefix, ele, wgt, samp, cut, _ELE_HISTS, cat_kw)
+    _fill_single(hists, prefix, ele, wgt, samp, cut, _ELE_HISTS)
 
     ptmiss     = evts.PFMET.pt
     dphi_e_met = _dphi(ele.phi, evts.PFMET.phi)
@@ -320,7 +294,7 @@ def _fill_all(hists, prefix, evts, ele, jets, wgt, samp, cut, cat_kw):
     # convention as vtxvars.py's e_dxydz).
     log10dxydz = np.log10(np.abs(ele.dxy) / (np.abs(ele.dz) + 1e-9))
 
-    common = dict(samp=samp, cut=cut, weight=wgt, **cat_kw)
+    common = dict(samp=samp, cut=cut, weight=wgt)
     hists[f'{prefix}_ptmiss'           ].fill(met_pt=ptmiss, **common)
     hists[f'{prefix}_dphi_e_ptmiss'    ].fill(dphi=dphi_e_met, **common)
     hists[f'{prefix}_dphi_e_ptmiss_log'].fill(dphi=dphi_e_met, **common)
@@ -348,58 +322,24 @@ def _fill_all(hists, prefix, evts, ele, jets, wgt, samp, cut, cat_kw):
 def fillHistos(events, hists, samp, cut, info, sum_wgt=1):
     wgt_all = events.eventWgt / sum_wgt
 
-    # ── Gen-matched merged electron (signal only): ATgm_* ─────────────────────
-    # Filled before the best_merged early-return below, since these don't
-    # depend on a selected candidate existing. isGenMerged (= is_merged &
-    # cat_merged) is set by defineGoodMergedCandidates via computeMergedVars
-    # (analysisTools/analysisSubroutines.py): the electron matched to both
-    # gens, in an event that is neither resolved (cat_sep) nor vertexed. At
-    # most one AllLptElectron per event is expected to carry it, so take the
-    # first.
-    if (info['type'] == 'signal' and 'AllLptElectron' in events.fields
-            and 'isGenMerged' in events.AllLptElectron.fields):
-        has_gm = ak.any(events.AllLptElectron.isGenMerged, axis=1)
-        if ak.sum(has_gm) > 0:
-            evts_gm = events[has_gm]
-            coll_gm = evts_gm.AllLptElectron
-            ele_gm  = _add_derived(ak.firsts(coll_gm[coll_gm.isGenMerged]), coll_gm)
-            wgt_gm  = wgt_all[has_gm]
-            # 2D self-jet diagnostic: filled BEFORE the veto, from all PFJets.
-            near_dr, near_ratio = _nearest_jet_ratio(ele_gm, evts_gm.PFJet)
-            hists['ATgm_mindRj_vs_ptRatioJ'].fill(samp=samp, cut=cut, weight=wgt_gm,
-                                                  drj=near_dr, ptRatioJ=near_ratio)
-            # All other ATgm_* jet quantities ignore the electron's own jet.
-            ele_gm, jets_gm = _veto_self_jets(ele_gm, evts_gm.PFJet)
-            _fill_all(hists, 'ATgm', evts_gm, ele_gm, jets_gm, wgt_gm, samp, cut, {})
-
-    # best_merged is only set when AllLptElectron is in the ntuple (see
-    # computeMergedVars).
-    if 'best_merged' not in events.fields:
+    # ── Gen-truth aptrk electron (signal only): ATgm_* ────────────────────────
+    # isGenAptrk only exists for signal chunks with AllLptElectron and Photon
+    # (setEventTruthCats is skipped otherwise), so background fills nothing.
+    if not (info['type'] == 'signal' and 'AllLptElectron' in events.fields
+            and 'isGenAptrk' in events.AllLptElectron.fields):
+        return
+    has_at = ak.any(events.AllLptElectron.isGenAptrk, axis=1)
+    if ak.sum(has_at) == 0:
         return
 
-    # ── Selected electron: events.best_merged ─────────────────────────────────
-    has_cand = ~ak.is_none(events.best_merged)
-    if ak.sum(has_cand) == 0:
-        return
-
-    evts = events[has_cand]
-    wgt  = wgt_all[has_cand]
-    coll = evts.AllLptElectron
-    # best_merged is a copy of the AllLptElectron record, so the derived
-    # fields can be computed on it directly.
-    ele  = _add_derived(evts.best_merged, coll)
-
-    # Merged-electron flag (signal only), computed by computeMergedCatVars
-    # (analysisTools/analysisSubroutines.py) using the same definition as the
-    # merged-electron category in mergedcats.py.
-    if info['type'] == 'signal':
-        is_merged_sel     = ak.to_numpy(ele.is_merged)
-        event_has_merged  = ak.to_numpy(ak.any(coll.is_merged, axis=1))
-        isMerged_label = np.where(
-            is_merged_sel, 'mergedSelected',
-            np.where(event_has_merged, 'mergedNotSelected', 'notMerged'),
-        )
-    else:
-        isMerged_label = np.full(len(ele), 'n/a', dtype=object)
-
-    _fill_all(hists, 'AT', evts, ele, evts.PFJet, wgt, samp, cut, {'isMerged': isMerged_label})
+    evts_at = events[has_at]
+    coll_at = evts_at.AllLptElectron
+    ele_at  = _add_derived(ak.firsts(coll_at[coll_at.isGenAptrk]), coll_at)
+    wgt_at  = wgt_all[has_at]
+    # 2D self-jet diagnostic: filled BEFORE the veto, from all PFJets.
+    near_dr, near_ratio = _nearest_jet_ratio(ele_at, evts_at.PFJet)
+    hists['ATgm_mindRj_vs_ptRatioJ'].fill(samp=samp, cut=cut, weight=wgt_at,
+                                          drj=near_dr, ptRatioJ=near_ratio)
+    # All other ATgm_* jet quantities ignore the electron's own jet.
+    ele_at, jets_at = _veto_self_jets(ele_at, evts_at.PFJet)
+    _fill_all(hists, 'ATgm', evts_at, ele_at, jets_at, wgt_at, samp, cut)

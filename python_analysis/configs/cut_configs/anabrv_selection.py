@@ -1,9 +1,9 @@
 import numpy as np
 import awkward as ak
 try:
-    from analysisTools.analysisSubroutines import getBtagWPs, hasGoodVertex
+    from analysisTools.analysisSubroutines import getBtagWPs, hasGoodLptVertex
 except ModuleNotFoundError:  # run with ../analysisTools/ on sys.path (e.g. trainBDT/skimmerTools)
-    from analysisSubroutines import getBtagWPs, hasGoodVertex
+    from analysisSubroutines import getBtagWPs, hasGoodLptVertex
 
 def _dphi(a, b):
     d = np.abs(a - b)
@@ -79,7 +79,7 @@ def cut3(events,info):
     return events[cut], name, desc, plots
     
 def cut4(events, info):
-    events = hasGoodVertex(events, info)
+    events = hasGoodLptVertex(events, info)
     name = 'cut4' 
     desc = 'Has Good ee Vertex' 
     plots = True 
@@ -89,7 +89,7 @@ def cut5(events,info):
     name = "cut5"
     desc = "Other vertex Cuts"
     plots = True
-    cut = (events.sel_vtx.sign == -1) & (events.sel_vtx.cos_collinear > 0.4) & (events.sel_vtx.reduced_chi2 < 3.)
+    cut = (events.sel_lptvtx.sign == -1) & (events.sel_lptvtx.cos_collinear > 0.4) & (events.sel_lptvtx.reduced_chi2 < 3.)
     return events[cut], name, desc, plots
 
 def cut6(events, info):
@@ -97,10 +97,10 @@ def cut6(events, info):
     desc = "BDT Approx. Cuts"
     plots = True
 
-    part1 = (events.sel_vtx.refit_m < 7.) & (events.sel_vtx.refit_dR < 1.)
-    part2 = (np.minimum(np.abs(events.sel_vtx.e1_refit_dxy), np.abs(events.sel_vtx.e2_refit_dxy)) > 0.15)
-    part3 = (events.sel_vtx.vxy_fromPV > 1.) & (_dphi(events.sel_vtx.phi, events.PFMET.phi) < 1.)
-    part4 = (events.sel_vtx.e1.eta * events.sel_vtx.e2.eta > 0.)
+    part1 = (events.sel_lptvtx.refit_m < 7.) & (events.sel_lptvtx.refit_dR < 1.)
+    part2 = (np.minimum(np.abs(events.sel_lptvtx.e1_refit_dxy), np.abs(events.sel_lptvtx.e2_refit_dxy)) > 0.15)
+    part3 = (events.sel_lptvtx.vxy_fromPV > 1.) & (_dphi(events.sel_lptvtx.phi, events.PFMET.phi) < 1.)
+    part4 = (events.sel_lptvtx.e1.eta * events.sel_lptvtx.e2.eta > 0.)
     
     cut = part1 & part2 & part3 & part4
     return events[cut], name, desc, plots

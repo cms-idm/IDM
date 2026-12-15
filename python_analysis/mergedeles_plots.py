@@ -9,12 +9,12 @@ import os
 ptools.set_plot_style()
 
 outdir    = 'workarea'
-vers      = 'Jul2026noID'
-selection = 'anmatchvtx'
+vers      = 'Nov2026'
+selection = 'anabrv'
 hists_tag = 'mergedeles'
 saved_signal_hists = f"{outdir}/hists_sig{vers}_{selection}-sel_{hists_tag}.coffea"
-seltag = 'minjdphi'
-cut    = 'cut8'
+seltag = 'ptmissoffline'
+cut    = 'cut3'
 year   = 2024
 
 s_hists = util.load(saved_signal_hists)[0]

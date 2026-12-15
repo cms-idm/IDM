@@ -15,9 +15,9 @@ ptools.set_plot_style()
 
 # ---- FIELDS: the two coffea files to plot from -----------------------------
 outdir      = 'workarea'
-bkg_vers    = 'Aug2026'
-sig_vers    = 'Jul2026noID'
-selection   = 'aptrk'
+bkg_vers    = 'Nov2026'
+sig_vers    = 'Nov2026'
+selection   = 'anabrv'
 hists_tag   = 'appearingtrack'
 plottag     = f'sb{bkg_vers}_{selection}-sel'
 
@@ -25,11 +25,13 @@ saved_signal_hists = f"{outdir}/hists_sig{sig_vers}_{selection}-sel_{hists_tag}.
 saved_bkg_hists    = f"{outdir}/hists_bkg{bkg_vers}_{selection}-sel_{hists_tag}.coffea"
 
 # ---- Plot settings ----------------------------------------------------------
+# AT_* plots (selected reco candidate, signal + background) are switched off:
+# appearingtrack.py doesn't book AT_* until events.best_aptrk exists. While
+# off, the background file isn't loaded either (only the AT_* plots use it).
+do_at_plots = False
 cut       = 'cut9'      # cut index (key in the 'cut' axis) to plot the AT_* hists at
-# Cut for the ATgm_* hists (gen-matched merged electron, signal only). These
-# are filled for every signal event with an isGenMerged AllLptElectron,
-# independent of the merged-candidate requirement -- so they're plotted at the
-# last saved stage before cut9 (which requires a good merged candidate).
+# Cut for the ATgm_* hists (gen-truth aptrk electron, AllLptElectron.isGenAptrk,
+# signal only).
 gm_cut    = 'cut3'
 m1_values = [0.5, 5]    # signal mass points to show, combined over delta/ctau
 year      = 2024
@@ -427,10 +429,10 @@ def plot_summarysimple(s_hists, b_hists, bkg_cats, s_pts, var, cut, outdir, logy
 
 
 def plot_genmerged_total(s_hists, s_pts, var, cut, outdir):
-    """ATgm_* plot: the gen-matched merged electron (AllLptElectron.isGenMerged),
+    """ATgm_* plot: the gen-truth aptrk electron (AllLptElectron.isGenAptrk),
     all signal mass points summed (preserving relative cross-sections),
     normalized to unit area. Signal only, and a different event set from the
-    AT_* plots (every event with a gen-matched merged electron at `cut`, not
+    AT_* plots (every event with a gen-truth aptrk electron at `cut`, not
     just those with a selected candidate) -- hence separate plots. The legend
     gives the fraction of all signal events entering `cut` that have one."""
     if var not in s_hists:
@@ -458,10 +460,10 @@ def plot_genmerged_total(s_hists, s_pts, var, cut, outdir):
     fig, ax = ptools.new_fig(year)
     hep.histplot(h_all / integral, ax=ax, histtype='step', linewidth=1.5, yerr=True,
                  color=sig_colors['mergedSelected'], linestyle='-',
-                 label=f'All signal (gen-matched merged{frac_str})')
+                 label=f'All signal (gen-truth aptrk{frac_str})')
 
-    _finalize_plot(ax, hs_cut, var, cut, f'{outdir}/genmerged/total', 'genmerged_total', 'Signal',
-                   title_prefix='Gen-Matched Merged Electron')
+    _finalize_plot(ax, hs_cut, var, cut, f'{outdir}/genaptrk/total', 'genaptrk_total', 'Signal',
+                   title_prefix='Gen-Truth Aptrk Electron')
 
 
 # 2D ATgm_* hists to plot (all signal summed, unit-normalized, log color scale).
@@ -499,12 +501,12 @@ def plot_genmerged_2d(s_hists, s_pts, var, cut, outdir):
         gx, gy = _GM_2D_GUIDES[var]
         ax.axvline(gx, color='white', linestyle='--', linewidth=2)
         ax.axhline(gy, color='white', linestyle='--', linewidth=2)
-    ax.set_title(f'Gen-Matched Merged Electron: {_var_title(var)}')
+    ax.set_title(f'Gen-Truth Aptrk Electron: {_var_title(var)}')
 
-    outdir = f'{outdir}/genmerged/2d'
+    outdir = f'{outdir}/genaptrk/2d'
     os.makedirs(outdir, exist_ok=True)
     plt.tight_layout()
-    outpath = f'{outdir}/hist_{plottag}_{var}_{cut}_genmerged_2d.png'
+    outpath = f'{outdir}/hist_{plottag}_{var}_{cut}_genaptrk_2d.png'
     plt.savefig(outpath)
     plt.close(fig)
     print(f"Saved: {outpath}")
@@ -512,25 +514,29 @@ def plot_genmerged_2d(s_hists, s_pts, var, cut, outdir):
 
 if __name__ == '__main__':
     s_hists = util.load(saved_signal_hists)[0]
-    b_hists = util.load(saved_bkg_hists)[0]
 
-    bkg_cats, _ = utils.bkg_categories(b_hists['cutflow'])
     s_pts = utils.get_signal_point_dict(s_hists)
     s_pts = s_pts[~np.isclose(s_pts['m1'], 0.05)]
 
-    variables = sorted(set(_get_1d_hist_names(s_hists)) & set(_get_1d_hist_names(b_hists)))
-    print(f"Plotting {len(variables)} appearing-track variables at cut='{cut}': {variables}")
+    if do_at_plots:
+        b_hists = util.load(saved_bkg_hists)[0]
+        bkg_cats, _ = utils.bkg_categories(b_hists['cutflow'])
 
-    for var in variables:
-        plot_background(b_hists, bkg_cats, var, cut, plotdir)
-        plot_signal(s_hists, s_pts, var, cut, plotdir)
-        plot_summary(s_hists, b_hists, bkg_cats, s_pts, var, cut, plotdir)
-        plot_summarysimple(s_hists, b_hists, bkg_cats, s_pts, var, cut, plotdir)
-        plot_summarysimple(s_hists, b_hists, bkg_cats, s_pts, var, cut, plotdir, logy=False)
+        variables = sorted(set(_get_1d_hist_names(s_hists)) & set(_get_1d_hist_names(b_hists)))
+        print(f"Plotting {len(variables)} appearing-track variables at cut='{cut}': {variables}")
 
-    # ATgm_*: gen-matched merged electron, signal only, at gm_cut.
+        for var in variables:
+            plot_background(b_hists, bkg_cats, var, cut, plotdir)
+            plot_signal(s_hists, s_pts, var, cut, plotdir)
+            plot_summary(s_hists, b_hists, bkg_cats, s_pts, var, cut, plotdir)
+            plot_summarysimple(s_hists, b_hists, bkg_cats, s_pts, var, cut, plotdir)
+            plot_summarysimple(s_hists, b_hists, bkg_cats, s_pts, var, cut, plotdir, logy=False)
+    else:
+        print("Skipping AT_* plots (do_at_plots = False)")
+
+    # ATgm_*: gen-truth aptrk electron, signal only, at gm_cut.
     gm_variables = sorted(_get_1d_hist_names(s_hists, prefix='ATgm_'))
-    print(f"Plotting {len(gm_variables)} gen-matched merged-electron variables at cut='{gm_cut}': {gm_variables}")
+    print(f"Plotting {len(gm_variables)} gen-truth aptrk-electron variables at cut='{gm_cut}': {gm_variables}")
     for var in gm_variables:
         plot_genmerged_total(s_hists, s_pts, var, gm_cut, plotdir)
     for var in gm_2d_variables:

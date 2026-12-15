@@ -150,7 +150,7 @@ if __name__ == '__main__':
 
     proc = tools.iDMeProcessor(analyzer.sample_names, analyzer.sample_info, analyzer.sample_locs,
                                analyzer.histoFile, analyzer.cuts, mode=analyzer.mode,
-                               good_vtx=analyzer.good_vtx, good_merged=analyzer.good_merged)
+                               good_vtx=analyzer.good_vtx)
     restrict_to_cut(proc, cut)
     print(f"Applying {selection}_selection.py cuts {proc.cutNames}; listing truth-merged (cat_merged) events after {cut}")
 
