@@ -47,6 +47,9 @@ FEATURE_SETS = {
                'aptrk_dRj0', 'aptrk_log10_trkChi2', 'aptrk_trkProb', 'aptrk_numTrackerHits', 'aptrk_numPixHits', 'aptrk_ID',
                'aptrk_log10_miniRelIso', 'aptrk_log10_trkRelIso', 'aptrk_HoverE', 'aptrk_EoverPInv',
                'aptrk_missingInnerHits', 'aptrk_conversionVeto', 'aptrk_svProxyVxy', 'met_leadPt_ratio', 'met_pt'],
+    "aptrk2": ['aptrk_log10_lxyEst', 'aptrk_cosMETdPhi', 'aptrk_log10_dz', 'aptrk_log10_miniRelIso',
+               'aptrk_mindPhiJ', 'aptrk_log10_trkRelIso', 'aptrk_ID', 'met_leadPt_ratio',
+               'aptrk_missingInnerHits',  'aptrk_scPhiWidth', 'aptrk_dPhiIn'],
 
 }
 
