@@ -41,7 +41,7 @@ ptools.set_plot_style()
 # Config
 # ---------------------------------------------------------------------------
 cut_config = "../configs/cut_configs/aptrk_selection.py"
-bdt_type = "merged" # "vertexed" (an_selection) or "merged" (aptrk_selection): which BDT inputs the skim writes
+bdt_type = "aptrk" # "vertexed" (an_selection) or "aptrk" (aptrk_selection): which BDT inputs the skim writes
 signal_json = "../configs/sample_configs/signal_2024_Jul2026noID_0p1_skimmed.json"
 bkg_json = "../configs/sample_configs/bkg_2024_Aug2026_skimmed.json"
 bkg_slim_json = "../configs/sample_configs/bkg_2024_Aug2026-slim.json" # all-events companion config, used for bkg normalization

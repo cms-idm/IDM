@@ -72,8 +72,8 @@ def process_signal_inputs(sig_files,variables):
             # keep all signal events, whether or not the selected vertex is gen-matched, so training and
             # evaluation see the same signal population as the analysis
             entries = len(fin['wgt'])
-            # vertexed h5 stores sel_vtx_isMatched, merged-electron h5 stores mele_isGenMerged
-            match_key = 'sel_vtx_isMatched' if 'sel_vtx_isMatched' in fin else 'mele_isGenMerged'
+            # vertexed h5 stores sel_vtx_isMatched, aptrk h5 stores aptrk_isGenAptrk
+            match_key = 'sel_vtx_isMatched' if 'sel_vtx_isMatched' in fin else 'aptrk_isGenAptrk'
             entries_genMatched = np.sum(fin[match_key][()]==1)
             print(f'Signal events: {entries} ({entries_genMatched} gen-matched via {match_key}, raw counts)\n')
 

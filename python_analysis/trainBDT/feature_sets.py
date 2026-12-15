@@ -39,8 +39,14 @@ FEATURE_SETS = {
                 'mele_r9', 'mele_e1x5Frac', 'mele_log10_dEtaSCTrk', 'mele_sigmaIphiIphi'],
     "merged7": ['mele_log10_lxyEst', 'mele_cosMETdPhi', 'mele_log10_dz', 'mele_log10_miniRelIso',
                 'mele_mindPhiJ', 'mele_log10_trkRelIso', 'mele_ID', 'met_leadPt_ratio',
-                'mele_missingInnerHits',  'mele_scPhiWidth', 'mele_dPhiIn'], 
+                'mele_missingInnerHits',  'mele_scPhiWidth', 'mele_dPhiIn'],
 
+    # --- APTRK ---
+    # merged1 on the aptrk candidate (events.best_aptrk), see makeAptrkBDTInputs in skimmerTools.py
+    "aptrk1": ['aptrk_log10_dxy',  'aptrk_log10_dz', 'aptrk_logDxyDz', 'aptrk_cosMETdPhi', 'aptrk_log10_lxyEst', 'aptrk_mindRj', 'aptrk_mindPhiJ',
+               'aptrk_dRj0', 'aptrk_log10_trkChi2', 'aptrk_trkProb', 'aptrk_numTrackerHits', 'aptrk_numPixHits', 'aptrk_ID',
+               'aptrk_log10_miniRelIso', 'aptrk_log10_trkRelIso', 'aptrk_HoverE', 'aptrk_EoverPInv',
+               'aptrk_missingInnerHits', 'aptrk_conversionVeto', 'aptrk_svProxyVxy', 'met_leadPt_ratio', 'met_pt'],
 
 }
 
@@ -48,6 +54,7 @@ FEATURE_SETS = {
 BDT_TYPE_SETS = {
     "vertexed": ["AN", "comb11", "ABCD_comb4"],
     "merged": ["merged1"],
+    "aptrk": ["aptrk1"],
 }
 
 def all_features(bdt_type="vertexed"):
