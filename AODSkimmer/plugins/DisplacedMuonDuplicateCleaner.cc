@@ -4,14 +4,18 @@
 // globalTrack() first, then non-null outerTrack(), then lower original index. Visit muons best rank
 // first and keep one unless it shares a track with a muon already kept.
 // Products: the kept muons as copies in ascending original index (TrackRefs unchanged), their original
-// indices (instance "originalIndex") and the raw collection size (instance "nRaw").
+// indices (instance "originalIndex") and the raw collection size (instance "nRaw"). With useSlimmed the input
+// is slimmedDisplacedMuons ordered by original displacedMuons key: originalIndex indexes that filtered list and
+// nRaw counts it.
 #include <algorithm>
 #include <memory>
 #include <numeric>
+#include <set>
 #include <utility>
 #include <vector>
 
 #include "DataFormats/MuonReco/interface/Muon.h"
+#include "DataFormats/PatCandidates/interface/Muon.h"
 #include "DataFormats/TrackReco/interface/Track.h"
 #include "FWCore/Framework/interface/Event.h"
 #include "FWCore/Framework/interface/MakerMacros.h"
@@ -40,31 +44,71 @@ namespace {
         return true;
     return false;
   }
+
+  // A study can use the RECO base of a stored PAT muon without the original muon
+  // collection. Require its persistent components to point to standard products
+  // and agree with the embedded tracks for quantities used by the study.
+  void checkComponent(const reco::TrackRef& ref, const reco::TrackRef& embedded, edm::ProductID product) {
+    if (ref.isNull() && embedded.isNull())
+      return;
+    if (ref.isNull() || embedded.isNull() || ref.id() != product || !ref.isAvailable() || !embedded.isAvailable())
+      throw cms::Exception("DisplacedMuonDuplicateCleaner") << "Missing standard MiniAOD component reference";
+    const auto& a = *ref;
+    const auto& b = *embedded;
+    if (a.charge() != b.charge() || a.px() != b.px() || a.py() != b.py() || a.pz() != b.pz() ||
+        a.vx() != b.vx() || a.vy() != b.vy() || a.vz() != b.vz() || a.chi2() != b.chi2() || a.ndof() != b.ndof() ||
+        a.hitPattern().numberOfValidMuonCSCHits() != b.hitPattern().numberOfValidMuonCSCHits() ||
+        a.hitPattern().numberOfValidMuonDTHits() != b.hitPattern().numberOfValidMuonDTHits())
+      throw cms::Exception("DisplacedMuonDuplicateCleaner") << "Persistent and embedded track states disagree";
+    for (unsigned int i = 0; i < 5; ++i)
+      for (unsigned int j = 0; j <= i; ++j)
+        if (a.covariance(i, j) != b.covariance(i, j))
+          throw cms::Exception("DisplacedMuonDuplicateCleaner") << "Persistent and embedded covariances disagree";
+  }
 }  // namespace
 
 class DisplacedMuonDuplicateCleaner : public edm::global::EDProducer<> {
 public:
   explicit DisplacedMuonDuplicateCleaner(const edm::ParameterSet& ps)
-      : muonToken_(consumes<std::vector<reco::Muon>>(ps.getParameter<edm::InputTag>("muons"))),
+      : useSlimmed_(ps.getParameter<bool>("useSlimmed")),
+        muonToken_(useSlimmed_ ? edm::EDGetTokenT<std::vector<reco::Muon>>()
+                             : consumes<std::vector<reco::Muon>>(ps.getParameter<edm::InputTag>("muons"))),
         validate_(ps.getParameter<bool>("validate")),
         muonPut_(produces<std::vector<reco::Muon>>()),
         indexPut_(produces<std::vector<int>>("originalIndex")),
-        nRawPut_(produces<int>("nRaw")) {}
+        nRawPut_(produces<int>("nRaw")) {
+    if (useSlimmed_) {
+      slimmedToken_ = consumes<std::vector<pat::Muon>>(ps.getParameter<edm::InputTag>("muons"));
+      innerToken_ = consumes<reco::TrackCollection>(edm::InputTag("displacedTracks"));
+      outerToken_ = consumes<reco::TrackCollection>(edm::InputTag("displacedStandAloneMuons"));
+      globalToken_ = consumes<reco::TrackCollection>(edm::InputTag("displacedGlobalMuons"));
+    }
+  }
 
   static void fillDescriptions(edm::ConfigurationDescriptions& descriptions) {
     edm::ParameterSetDescription desc;
     desc.add<edm::InputTag>("muons", edm::InputTag("displacedMuons", "", "RECO"));
+    desc.add<bool>("useSlimmed", false);
     desc.add<bool>("validate", false);  // re-check the invariants per event and throw on failure
     descriptions.add("displacedMuonDuplicateCleaner", desc);
   }
 
   void produce(edm::StreamID, edm::Event& iEvent, const edm::EventSetup&) const override {
-    // MiniAOD without reco::Muon displacedMuons (e.g. standard 2024 MiniAOD): put nothing, so downstream
-    // getHandle sees the products as absent. AOD-like input is cleaned as before.
-    const auto handle = iEvent.getHandle(muonToken_);
-    if (!handle.isValid())
-      return;
-    const auto& muons = *handle;
+    // useSlimmed: the reco::Muon bases of slimmedDisplacedMuons (standard MiniAOD), checked against the kept
+    // displaced-track collections. Otherwise reco::Muon displacedMuons; when that is absent (e.g. standard 2024
+    // MiniAOD) put nothing, so downstream getHandle sees the products as absent. AOD-like input is cleaned as before.
+    std::vector<reco::Muon> slimmed;
+    const std::vector<reco::Muon>* input = nullptr;
+    if (useSlimmed_) {
+      slimmed = standardMuons(iEvent);
+      input = &slimmed;
+    } else {
+      const auto handle = iEvent.getHandle(muonToken_);
+      if (!handle.isValid())
+        return;
+      input = handle.product();
+    }
+    const auto& muons = *input;
     const size_t n = muons.size();
 
     std::vector<std::vector<RefKey>> keys(n);
@@ -111,6 +155,37 @@ public:
   }
 
 private:
+  std::vector<reco::Muon> standardMuons(const edm::Event& event) const {
+    const auto& input = event.get(slimmedToken_);
+    const auto inner = event.getHandle(innerToken_);
+    const auto outer = event.getHandle(outerToken_);
+    const auto global = event.getHandle(globalToken_);
+    if (!inner.isValid() || !outer.isValid() || !global.isValid())
+      throw cms::Exception("DisplacedMuonDuplicateCleaner") << "Missing standard MiniAOD displaced tracks";
+    std::vector<const pat::Muon*> ordered;
+    std::set<unsigned long> sourceKeys;
+    edm::ProductID source;
+    for (const auto& mu : input) {
+      const auto original = mu.originalObjectRef();
+      if (ordered.empty())
+        source = original.id();
+      if (original.isNull() || !source.isValid() || original.id() != source || !sourceKeys.insert(original.key()).second)
+        throw cms::Exception("DisplacedMuonDuplicateCleaner") << "Invalid slimmed muon source order";
+      checkComponent(mu.reco::Muon::innerTrack(), mu.innerTrack(), inner.id());
+      checkComponent(mu.reco::Muon::outerTrack(), mu.outerTrack(), outer.id());
+      checkComponent(mu.reco::Muon::globalTrack(), mu.globalTrack(), global.id());
+      ordered.push_back(&mu);
+    }
+    std::sort(ordered.begin(), ordered.end(), [](const pat::Muon* a, const pat::Muon* b) {
+      return a->originalObjectRef().key() < b->originalObjectRef().key();
+    });
+    std::vector<reco::Muon> output;
+    output.reserve(ordered.size());
+    for (const auto* mu : ordered)
+      output.push_back(static_cast<const reco::Muon&>(*mu));
+    return output;
+  }
+
   // Invariants: no two kept muons share a track; every dropped muon shares a track with a kept muon of
   // better rank (higher type rank, or equal type rank and lower index).
   static void check(const std::vector<std::vector<RefKey>>& keys,
@@ -135,7 +210,10 @@ private:
     }
   }
 
+  const bool useSlimmed_;
   const edm::EDGetTokenT<std::vector<reco::Muon>> muonToken_;
+  edm::EDGetTokenT<std::vector<pat::Muon>> slimmedToken_;
+  edm::EDGetTokenT<reco::TrackCollection> innerToken_, outerToken_, globalToken_;
   const bool validate_;
   const edm::EDPutTokenT<std::vector<reco::Muon>> muonPut_;
   const edm::EDPutTokenT<std::vector<int>> indexPut_;
