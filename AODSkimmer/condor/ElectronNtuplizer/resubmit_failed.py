@@ -3,8 +3,8 @@
 Check output ntuples on EOS for a failed/missing tree and resubmit those jobs.
 
 Usage:
-    python3 resubmit_failed.py <key> [<key> ...] [--dry-run]       # background
-    python3 resubmit_failed.py --signal [<key> ...] [--dry-run]    # signal
+    python3 resubmit_failed.py <key> [<key> ...] [--dry-run] [-j N] [--no-cache]       # background
+    python3 resubmit_failed.py --signal [<key> ...] [--dry-run] [-j N] [--no-cache]    # signal
 
     <key> is a top-level directory to check (EOS_BASE/<key>/<subsample>/*.root):
       background: a group, e.g. Multiboson (required)
@@ -12,12 +12,18 @@ Usage:
                          with no key, the whole signal grid is checked
 
 Must be run from the ElectronNtuplizer condor directory (where ElectronNtuplizer_config.jdl lives).
+
+Files are checked in parallel (-j workers). Files that pass are recorded in a cache file
+(ok_cache/<category>_<VERS>_<YEAR>.txt) and skipped on later runs; use --no-cache to recheck
+everything (e.g. after regenerating outputs under the same VERS).
 """
 
 import os
 import sys
 import subprocess
 import argparse
+from functools import partial
+from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor
 
 try:
     import uproot
@@ -35,7 +41,10 @@ XRD      = 'root://cmseos.fnal.gov/'
 EOS_NTUPLES   = '/store/group/lpcmetx/iDMe/Samples/Ntuples'
 TREE          = 'ntuples/outT'
 REQUIRED_BRANCH = 'PFJet_pt'
+REQUIRED_SLIM_BRANCH = 'PFJetPtLeading'   # slim tree (background only) has no PFJet_pt collection
 SPLIT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'split_fileLists')
+CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ok_cache')
+NWORKERS_DEFAULT = 8
 
 def xrdfs_ls(path):
     r = subprocess.run(['xrdfs', 'root://cmseos.fnal.gov/', 'ls', path],
@@ -45,17 +54,28 @@ def xrdfs_ls(path):
     return [l.strip() for l in r.stdout.strip().splitlines() if l.strip()]
 
 
-def tree_ok(xrd_url):
+def tree_entries(xrd_url, required_branch, allow_empty=False):
+    """Number of entries in TREE, or None if the file is unreadable, the tree is missing,
+    it lacks required_branch, or it is empty (unless allow_empty, then 0 is returned)."""
     try:
         with uproot.open(xrd_url) as f:
             if TREE not in f:
-                return False
+                return None
             t = f[TREE]
-            if t.num_entries == 0:
-                return False
-            return REQUIRED_BRANCH in t.keys()
+            if required_branch not in t.keys():
+                return None
+            if t.num_entries == 0 and not allow_empty:
+                return None
+            return t.num_entries
     except Exception:
-        return False
+        return None
+
+
+def slim_path(fpath, eos_base, eos_base_slim):
+    """EOS path of the slim file paired with main output fpath (mirrors exec_ElectronNtuplizer.sh)."""
+    rel_dir = os.path.relpath(os.path.dirname(fpath), eos_base)          # <group>/<subsample>
+    slim_name = os.path.basename(fpath).removesuffix('.root') + '_slim.root'
+    return f'{eos_base_slim}/{rel_dir}/{slim_name}'
 
 
 def eos_bases(is_sig):
@@ -67,15 +87,46 @@ def eos_bases(is_sig):
     return base, base_slim
 
 
-def collect_output_files(eos_base, key):
-    """Return list of full EOS paths for every .root file under <eos_base>/<key>."""
-    files = []
-    key_dir = f'{eos_base}/{key}'
-    for subsample_dir in xrdfs_ls(key_dir):
-        for fpath in xrdfs_ls(subsample_dir):
-            if fpath.endswith('.root'):
-                files.append(fpath)
-    return files
+def collect_output_files(eos_base, key, pool):
+    """Return list of full EOS paths for every .root file under <eos_base>/<key>
+    (subsample directories are listed in parallel)."""
+    subsample_dirs = xrdfs_ls(f'{eos_base}/{key}')
+    listings = pool.map(xrdfs_ls, subsample_dirs)
+    return [f for lst in listings for f in lst if f.endswith('.root')]
+
+
+def check_file(fpath, eos_base, eos_base_slim):
+    """Return a list of failure reasons for output file fpath (empty if it is good)."""
+    # background: the main tree only holds events passing the ElectronSkimmer preselection
+    # (MET/HLT + MET filters), so it can legitimately be empty (e.g. low-HT QCD); signal is
+    # exempt from the preselection and must never be empty
+    n_main = tree_entries(XRD + fpath, REQUIRED_BRANCH, allow_empty=eos_base_slim is not None)
+    reasons = []
+    if n_main is None:
+        reasons.append('main')
+    if eos_base_slim is not None:
+        # background: the slim tree is filled for every event (superset of the main
+        # tree), so it must exist, be readable, and have at least as many entries
+        n_slim = tree_entries(XRD + slim_path(fpath, eos_base, eos_base_slim),
+                              REQUIRED_SLIM_BRANCH)
+        if n_slim is None:
+            reasons.append('slim')
+        elif n_main is not None and n_slim < n_main:
+            reasons.append(f'slim<main ({n_slim}<{n_main})')
+    return reasons
+
+
+def cache_file(is_sig):
+    category = 'signal' if is_sig else 'background'
+    return os.path.join(CACHE_DIR, f'{category}_{VERS}_{YEAR}.txt')
+
+
+def load_cache(path):
+    """Set of EOS paths previously found good."""
+    if not os.path.exists(path):
+        return set()
+    with open(path) as f:
+        return {l.strip() for l in f if l.strip()}
 
 
 def resubmit(sublist_name, is_sig, out_path, out_path_slim, dry_run):
@@ -108,6 +159,11 @@ def main():
                         help='Check signal ntuples (signal_<VERS>) instead of background')
     parser.add_argument('--dry-run', action='store_true',
                         help='Print what would be submitted without actually submitting')
+    parser.add_argument('-j', '--workers', type=int, default=NWORKERS_DEFAULT,
+                        help=f'Number of parallel checks (default {NWORKERS_DEFAULT})')
+    parser.add_argument('--no-cache', action='store_true',
+                        help='Ignore the cache of known-good files and recheck everything '
+                             '(good files are still written to the cache)')
     args = parser.parse_args()
 
     if not args.keys and not args.signal:
@@ -120,6 +176,12 @@ def main():
     script_dir = os.path.dirname(os.path.abspath(__file__))
     os.chdir(script_dir)
 
+    # xrdfs listings are subprocesses, so threads parallelize them fine; uproot opens over
+    # xrootd serialize across threads (measured: 16 threads ~ 16x serial), so file checks
+    # need separate processes
+    pool = ThreadPoolExecutor(max(1, args.workers))
+    proc_pool = ProcessPoolExecutor(max(1, args.workers))
+
     if args.keys:
         keys = args.keys
     else:
@@ -128,25 +190,45 @@ def main():
             sys.exit(f"No signal points found under {eos_base}")
         print(f"Checking full signal grid: {len(keys)} points under {eos_base}")
 
+    cache_path = cache_file(args.signal)
+    cached = load_cache(cache_path)                      # what's already in the cache file
+    known_good = set() if args.no_cache else cached      # what we skip this run
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    cache_out = open(cache_path, 'a')
+
     all_files = []
     failed = []
     summary = []   # (key, n_files, n_failed)
     for key in keys:
         print(f"\nScanning {eos_base}/{key} ...")
-        key_files = collect_output_files(eos_base, key)
-        print(f"Found {len(key_files)} output files")
+        key_files = collect_output_files(eos_base, key, pool)
+        to_check = [f for f in key_files if f not in known_good]
+        n_cached = len(key_files) - len(to_check)
+        print(f"Found {len(key_files)} output files"
+              + (f" ({n_cached} already known good, skipped)" if n_cached else ''))
 
         key_failed = []
-        for fpath in key_files:
-            ok = tree_ok(XRD + fpath)
-            status = 'OK  ' if ok else 'FAIL'
-            print(f"  [{status}] {os.path.basename(fpath)}")
-            if not ok:
+        # map() yields in input order, so output streams as results arrive, in file order
+        results = proc_pool.map(partial(check_file, eos_base=eos_base, eos_base_slim=eos_base_slim),
+                                to_check)
+        for fpath, reasons in zip(to_check, results):
+            status = 'OK  ' if not reasons else 'FAIL'
+            detail = f"  ({', '.join(reasons)})" if reasons else ''
+            print(f"  [{status}] {os.path.basename(fpath)}{detail}")
+            if reasons:
                 key_failed.append(fpath)
+            elif fpath not in cached:
+                cache_out.write(fpath + '\n')
+                cache_out.flush()        # per file, so an interrupted run keeps its progress
+                cached.add(fpath)
 
         all_files += key_files
         failed += key_failed
         summary.append((key, len(key_files), len(key_failed)))
+
+    cache_out.close()
+    pool.shutdown()
+    proc_pool.shutdown()
 
     if len(keys) > 1:
         width = max(len(k) for k in keys)
@@ -170,8 +252,7 @@ def main():
         if eos_base_slim is None:
             out_path_slim = ''                            # signal: no slim output
         else:
-            rel_dir = os.path.relpath(out_dir, eos_base)  # <group>/<subsample>
-            out_path_slim = f'{eos_base_slim}/{rel_dir}/'
+            out_path_slim = os.path.dirname(slim_path(fpath, eos_base, eos_base_slim)) + '/'
         resubmit(sublist_name, is_sig, out_path, out_path_slim, args.dry_run)
 
 
