@@ -22,8 +22,12 @@ import correctionlib
 import sys
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../trainBDT"))
 from feature_sets import FEATURE_SETS
-sys.path.append(os.path.dirname(os.path.abspath(__file__)))
-from cmsswParticlePropagator import ecalEntranceEtaPhi
+# Don't put analysisTools/ itself on sys.path: its analysisTools.py would then shadow the
+# analysisTools namespace package in spawned (futures/loky) workers.
+try:
+    from analysisTools.cmsswParticlePropagator import ecalEntranceEtaPhi
+except ModuleNotFoundError:  # imported as top-level analysisSubroutines (../analysisTools on sys.path)
+    from cmsswParticlePropagator import ecalEntranceEtaPhi
 
 # Helper functions
 def deltaPhi(v1,v2):
@@ -140,350 +144,35 @@ def electronID(events,info):
     events["Electron","passID"] = ele_kinematic_cut & ele_id_cut & (eles.mindRj > 0.4)
     events["Electron","passIDBasic"] = ele_kinematic_cut & ele_id_cut
     
-def checkMergedElectronGenMatch(events,cand):
+def defineGoodAptrkCandidates(events,version='v1_Nov2026'):
     """
-    Given `cand`, the per-event merged-electron candidate produced by
-    selectBestMergedCandidate (one entry per event, or None), check
-    whether it is a genuine merged electron under the same definition used
-    in configs/histo_configs/mergedeles.py (mirrors mergedcats.py's
-    _cat_merged): quality-matched (dR<0.1, correct charge, pt within 20%) to
-    one gen electron while also being within dR<0.1 of the other gen, with
-    neither gen having a photon/track/conversion alternative reconstruction.
-
-    Unlike mergedeles.py's event-level _cat_merged, this doesn't additionally
-    require that no other AllLptElectron in the event separately matches the
-    other gen (_cat_sep there) -- that's an event-topology concept, not a
-    property of the one already-selected candidate electron.
-
-    Returns a 1d array with one entry per event: True/False for whether
-    `cand` is a genuine merged electron, or None if the event had no
-    candidate (`cand` is None).
-    """
-    def _pt_rel(obj_pt,gen_pt):
-        return np.abs(obj_pt-gen_pt)/gen_pt < 1.0
-
-    gen_sum_pt = events.GenEle.pt + events.GenPos.pt
-
-    # Photon / OOT-photon / track / conversion matching to gen (needed to
-    # determine whether either gen has a non-electron alternative, which
-    # excludes the event from the merged-electron category).
-    _pho_dr_ge  = deltaR(events.Photon.eta,     events.Photon.phi,     events.GenEle.eta, events.GenEle.phi)
-    _pho_dr_gp  = deltaR(events.Photon.eta,     events.Photon.phi,     events.GenPos.eta, events.GenPos.phi)
-    _oot_dr_ge  = deltaR(events.ootPhoton.eta,  events.ootPhoton.phi,  events.GenEle.eta, events.GenEle.phi)
-    _oot_dr_gp  = deltaR(events.ootPhoton.eta,  events.ootPhoton.phi,  events.GenPos.eta, events.GenPos.phi)
-    _trk_dr_ge  = deltaR(events.IsoTrack.eta,   events.IsoTrack.phi,   events.GenEle.eta, events.GenEle.phi)
-    _trk_dr_gp  = deltaR(events.IsoTrack.eta,   events.IsoTrack.phi,   events.GenPos.eta, events.GenPos.phi)
-    _conv_dr_ge = deltaR(events.Conversion.eta, events.Conversion.phi, events.GenEle.eta, events.GenEle.phi)
-    _conv_dr_gp = deltaR(events.Conversion.eta, events.Conversion.phi, events.GenPos.eta, events.GenPos.phi)
-
-    _pho_pt_ge  = _pt_rel(events.Photon.pt,     events.GenEle.pt)
-    _pho_pt_gp  = _pt_rel(events.Photon.pt,     events.GenPos.pt)
-    _oot_pt_ge  = _pt_rel(events.ootPhoton.pt,  events.GenEle.pt)
-    _oot_pt_gp  = _pt_rel(events.ootPhoton.pt,  events.GenPos.pt)
-    _trk_pt_ge  = _pt_rel(events.IsoTrack.pt,   events.GenEle.pt)
-    _trk_pt_gp  = _pt_rel(events.IsoTrack.pt,   events.GenPos.pt)
-    _conv_pt_ge = _pt_rel(events.Conversion.pt, events.GenEle.pt)
-    _conv_pt_gp = _pt_rel(events.Conversion.pt, events.GenPos.pt)
-
-    _ge_any = (
-        ak.any((_pho_dr_ge  < 0.1) & _pho_pt_ge,                                  axis=1) |
-        ak.any((_oot_dr_ge  < 0.1) & _oot_pt_ge,                                  axis=1) |
-        ak.any((_trk_dr_ge  < 0.1) & (events.IsoTrack.charge == -1) & _trk_pt_ge, axis=1) |
-        ak.any((_conv_dr_ge < 0.1) & _conv_pt_ge,                                 axis=1)
-    )
-    _gp_any = (
-        ak.any((_pho_dr_gp  < 0.1) & _pho_pt_gp,                                  axis=1) |
-        ak.any((_oot_dr_gp  < 0.1) & _oot_pt_gp,                                  axis=1) |
-        ak.any((_trk_dr_gp  < 0.1) & (events.IsoTrack.charge == +1) & _trk_pt_gp, axis=1) |
-        ak.any((_conv_dr_gp < 0.1) & _conv_pt_gp,                                 axis=1)
-    )
-
-    # ── Candidate gen-matching (option-typed: None wherever cand is None) ────
-    dr_to_ge = deltaR(cand.eta,cand.phi,events.GenEle.eta,events.GenEle.phi)
-    dr_to_gp = deltaR(cand.eta,cand.phi,events.GenPos.eta,events.GenPos.phi)
-
-    pt_me = _pt_rel(cand.pt,events.GenEle.pt)
-    pt_mp = _pt_rel(cand.pt,events.GenPos.pt)
-    pt_ms = _pt_rel(cand.pt,gen_sum_pt)
-
-    dr_match_ge = (dr_to_ge < 0.1) & (cand.charge == -1) & pt_me
-    dr_match_gp = (dr_to_gp < 0.1) & (cand.charge == +1) & pt_mp
-
-    pt_ok_ge = pt_me | pt_ms
-    pt_ok_gp = pt_mp | pt_ms
-
-    merged = (dr_to_ge < 0.1) & (dr_to_gp < 0.1) & (
-        ((cand.charge == -1) & pt_ok_ge & ~dr_match_gp & ~_gp_any) |
-        ((cand.charge == +1) & pt_ok_gp & ~dr_match_ge & ~_ge_any)
-    )
-
-    return merged & ~_ge_any & ~_gp_any
-
-# Must match configs/histo_configs/mergedcats.py's _LXY_CUT_CM.
-_MERGEDCAT_LXY_CUT_CM = 100.0
-
-def computeMergedCatVars(events):
-    """
-    Hoists the per-event merged-electron/merged-photon/resolved categorization
-    that configs/histo_configs/mergedcats.py's fillHistos used to (re)compute
-    from scratch on every savePlots=True cut stage (an_selection.py currently
-    has 6) into a single pass, run once per chunk before the cut loop via the
-    histoConfig's `subroutines` hook.
-
-    Every quantity below is a pure per-event/per-object function of
-    GenEle/GenPos/Photon/ootPhoton/IsoTrack/Conversion/AllLptElectron/PFJet/vtx
-    -- none of it depends on which cut stage produced the current `events` --
-    so computing it once here and letting `events[cut]` slicing carry the
-    resulting fields through the cut loop gives identical results to
-    recomputing from scratch at each stage, for a fraction of the cost.
-    Only meaningful for signal MC (uses GenEle/GenPos/GenPart), matching
-    mergedcats.fillHistos's own assumption -- a no-op (leaves events
-    untouched) if GenEle isn't present, so configs shared between signal and
-    background (e.g. appearingtrack.py) can register this subroutine
-    unconditionally.
-    """
-    if 'GenEle' not in events.fields:
-        return
-
-    def _pt_rel(obj_pt, gen_pt):
-        return np.abs(obj_pt - gen_pt) / gen_pt < 1.0
-
-    # ── Gen kinematics ────────────────────────────────────────────────────────
-    # gen_lxy is measured from the chi2 production vertex (the true, unsmeared
-    # primary vertex) rather than the reconstructed PV, which carries ~10-15um
-    # of resolution/bias that would otherwise leak into a "truth" quantity.
-    chi2       = ak.firsts(events.GenPart[np.abs(events.GenPart.ID) == 1000023])
-    gen_lxy    = np.sqrt((events.GenEle.vx - chi2.vx)**2 + (events.GenEle.vy - chi2.vy)**2)
-    gen_sum_pt = events.GenEle.pt + events.GenPos.pt
-    events['gen_lxy'] = gen_lxy
-    events['lxy_hi']  = gen_lxy > _MERGEDCAT_LXY_CUT_CM
-
-    # ── Vertexed category ─────────────────────────────────────────────────────
-    # An event is "vertexed" if it has a good ee vertex (AN definition,
-    # version='v15acr') whose selected (lowest-chi2) instance is truth-matched
-    # (sel_lptvtx.isMatched, a raw ntuple branch). This supersedes the
-    # merged-electron/merged-photon/resolved/zero categories below -- an event
-    # can only land in one of those if it is *not* vertexed.
-    #
-    # Uses the lptvtx collection (the all-low-pT-only vertex pool, built from
-    # every AllLptElectron pair regardless of cross-cleaning -- see
-    # defineGoodLptVertices/lptvtxElectronConnection) rather than the mixed
-    # vtx collection. A "resolved" gen electron is by definition an
-    # AllLptElectron match, so using vtx here could undercount cat_vertexed:
-    # vtx's low-pT leg pool excludes any AllLptElectron that got cross-cleaned
-    # against a regular electron, so a resolved gen electron's own reco match
-    # could be entirely absent from vtx's candidates. lptvtx has no such gap.
-    #
-    # Nothing else in the pipeline reads lptvtx.isGood/good_lptvtx/
-    # nGoodLptVtx/sel_lptvtx (unlike the vtx-based fields this replaced,
-    # which iDMeProcessor also populates with its own default version), so
-    # there's no pre-existing state here that needs saving/restoring.
-    #
-    # Derived vertex-level fields (projectLptvtx/projectGenLxyLptvtx, also run
-    # in computeExtraVariables) -- so sel_lptvtx (aliased below as
-    # vertexed_vtx) supports the same _VTX_HISTS fields
-    # configs/histo_configs/resolvedcats.py reads off vtx. Must run before
-    # defineGoodLptVertices/selectBestLptVertex so the fields survive the
-    # good_lptvtx/sel_lptvtx subsetting below.
-    #
-    # computeExtraVariables normally sets the AllLptElectron 'IDscore' alias
-    # before lptvtxElectronConnection; redo both here only if it hasn't, so
-    # lptvtx.e1/e2 carry IDscore (read via _VTXELE_HISTS).
-    if 'IDscore' not in events.AllLptElectron.fields:
-        events['AllLptElectron', 'IDscore'] = events.AllLptElectron.ID
-        lptvtxElectronConnection(events)
-    projectLptvtx(events)
-    projectGenLxyLptvtx(events)
-
-    defineGoodLptVertices(events, version='v15acr')
-    selectBestLptVertex(events)
-    _cat_vertexed = (events.nGoodLptVtx > 0) & ak.fill_none(events.sel_lptvtx.isMatched, False)
-    # Persisted so histo_configs can read the actual vertex used for this
-    # categorization decision, e.g. configs/histo_configs/mergedcats.py's
-    # vtx_* reco hists for cat_vertexed-selected events.
-    events['vertexed_vtx'] = events.sel_lptvtx
-
-    events['cat_vertexed'] = _cat_vertexed
-
-    # ── Derived per-object fields ────────────────────────────────────────────
-    # Normally already set by computeExtraVariables; only recompute if not.
-    if 'mindRj' not in events.Photon.fields:
-        photonJetSeparation(events)
-    if 'drNearestEle' not in events.AllLptElectron.fields:
-        allLptNearestEle(events)
-
-    # ── Photon / OOT-photon / track / conversion matching to gen ─────────────
-    # (Needed to determine whether gens have non-electron alternatives and for
-    # the exclusivity condition that defines the merged-photon category.)
-    # Not all ntuple eras have a Conversion branch -- treat it as empty there,
-    # so the conversion veto never fires.
-    if 'Conversion' in events.fields:
-        convs = events.Conversion
-    else:
-        _empty = ak.unflatten(np.zeros(0), np.zeros(len(events), dtype=np.int64))
-        convs = ak.zip({'eta': _empty, 'phi': _empty, 'pt': _empty})
-    # Likewise IsoTrack_charge -- fall back to charge 0 so the charged-track
-    # veto in _ge_any/_gp_any never fires (tracks still enter _photrk_excl).
-    if 'charge' in events.IsoTrack.fields:
-        _trk_charge = events.IsoTrack.charge
-    else:
-        _trk_charge = ak.zeros_like(events.IsoTrack.pt, dtype=np.int64)
-    _pho_dr_ge  = deltaR(events.Photon.eta,     events.Photon.phi,     events.GenEle.eta, events.GenEle.phi)
-    _pho_dr_gp  = deltaR(events.Photon.eta,     events.Photon.phi,     events.GenPos.eta, events.GenPos.phi)
-    _oot_dr_ge  = deltaR(events.ootPhoton.eta,  events.ootPhoton.phi,  events.GenEle.eta, events.GenEle.phi)
-    _oot_dr_gp  = deltaR(events.ootPhoton.eta,  events.ootPhoton.phi,  events.GenPos.eta, events.GenPos.phi)
-    _trk_dr_ge  = deltaR(events.IsoTrack.eta,   events.IsoTrack.phi,   events.GenEle.eta, events.GenEle.phi)
-    _trk_dr_gp  = deltaR(events.IsoTrack.eta,   events.IsoTrack.phi,   events.GenPos.eta, events.GenPos.phi)
-    _conv_dr_ge = deltaR(convs.eta,             convs.phi,             events.GenEle.eta, events.GenEle.phi)
-    _conv_dr_gp = deltaR(convs.eta,             convs.phi,             events.GenPos.eta, events.GenPos.phi)
-
-    _pho_pt_ge   = _pt_rel(events.Photon.pt,     events.GenEle.pt)
-    _pho_pt_gp   = _pt_rel(events.Photon.pt,     events.GenPos.pt)
-    _pho_pt_sum  = _pt_rel(events.Photon.pt,     gen_sum_pt)
-    _oot_pt_ge   = _pt_rel(events.ootPhoton.pt,  events.GenEle.pt)
-    _oot_pt_gp   = _pt_rel(events.ootPhoton.pt,  events.GenPos.pt)
-    _oot_pt_sum  = _pt_rel(events.ootPhoton.pt,  gen_sum_pt)
-    _trk_pt_ge   = _pt_rel(events.IsoTrack.pt,   events.GenEle.pt)
-    _trk_pt_gp   = _pt_rel(events.IsoTrack.pt,   events.GenPos.pt)
-    _trk_pt_sum  = _pt_rel(events.IsoTrack.pt,   gen_sum_pt)
-    _conv_pt_ge  = _pt_rel(convs.pt,             events.GenEle.pt)
-    _conv_pt_gp  = _pt_rel(convs.pt,             events.GenPos.pt)
-    _conv_pt_sum = _pt_rel(convs.pt,             gen_sum_pt)
-
-    _ge_any = (
-        ak.any((_pho_dr_ge  < 0.1) & _pho_pt_ge,                                  axis=1) |
-        ak.any((_oot_dr_ge  < 0.1) & _oot_pt_ge,                                  axis=1) |
-        ak.any((_trk_dr_ge  < 0.1) & (_trk_charge == -1)          & _trk_pt_ge, axis=1) |
-        ak.any((_conv_dr_ge < 0.1) & _conv_pt_ge,                                 axis=1)
-    )
-    _gp_any = (
-        ak.any((_pho_dr_gp  < 0.1) & _pho_pt_gp,                                  axis=1) |
-        ak.any((_oot_dr_gp  < 0.1) & _oot_pt_gp,                                  axis=1) |
-        ak.any((_trk_dr_gp  < 0.1) & (_trk_charge == +1)          & _trk_pt_gp, axis=1) |
-        ak.any((_conv_dr_gp < 0.1) & _conv_pt_gp,                                 axis=1)
-    )
-
-    # Merged-photon detection: a single photon within dR < 0.1 of both gens,
-    # pt-matching either gen or the system sum, with exclusivity (no other
-    # photon/track closer to just one gen).
-    _pho_both  = (_pho_dr_ge  < 0.1) & (_pho_dr_gp  < 0.1) & (_pho_pt_ge  | _pho_pt_gp  | _pho_pt_sum)
-    _oot_both  = (_oot_dr_ge  < 0.1) & (_oot_dr_gp  < 0.1) & (_oot_pt_ge  | _oot_pt_gp  | _oot_pt_sum)
-    _trk_both  = (_trk_dr_ge  < 0.1) & (_trk_dr_gp  < 0.1) & (_trk_pt_ge  | _trk_pt_gp  | _trk_pt_sum)
-    _conv_both = (_conv_dr_ge < 0.1) & (_conv_dr_gp < 0.1) & (_conv_pt_ge | _conv_pt_gp | _conv_pt_sum)
-
-    _pho_both_any = ak.any(_pho_both, axis=1)
-
-    _photrk_excl = (
-        (ak.sum((_pho_dr_ge  < 0.1) & (_pho_pt_ge  | _pho_pt_sum),  axis=1) == ak.sum(_pho_both,  axis=1)) &
-        (ak.sum((_pho_dr_gp  < 0.1) & (_pho_pt_gp  | _pho_pt_sum),  axis=1) == ak.sum(_pho_both,  axis=1)) &
-        (ak.sum((_oot_dr_ge  < 0.1) & (_oot_pt_ge  | _oot_pt_sum),  axis=1) == ak.sum(_oot_both,  axis=1)) &
-        (ak.sum((_oot_dr_gp  < 0.1) & (_oot_pt_gp  | _oot_pt_sum),  axis=1) == ak.sum(_oot_both,  axis=1)) &
-        (ak.sum((_trk_dr_ge  < 0.1) & (_trk_pt_ge  | _trk_pt_sum),  axis=1) == ak.sum(_trk_both,  axis=1)) &
-        (ak.sum((_trk_dr_gp  < 0.1) & (_trk_pt_gp  | _trk_pt_sum),  axis=1) == ak.sum(_trk_both,  axis=1)) &
-        (ak.sum((_conv_dr_ge < 0.1) & (_conv_pt_ge | _conv_pt_sum), axis=1) == ak.sum(_conv_both, axis=1)) &
-        (ak.sum((_conv_dr_gp < 0.1) & (_conv_pt_gp | _conv_pt_sum), axis=1) == ak.sum(_conv_both, axis=1))
-    )
-
-    events['Photon', 'both_match'] = _pho_both
-
-    # ── AllLptElectron matching ──────────────────────────────────────────────
-    coll = events.AllLptElectron
-
-    dr_to_ge = deltaR(coll.eta, coll.phi, events.GenEle.eta, events.GenEle.phi)
-    dr_to_gp = deltaR(coll.eta, coll.phi, events.GenPos.eta, events.GenPos.phi)
-
-    pt_me = _pt_rel(coll.pt, events.GenEle.pt)
-    pt_mp = _pt_rel(coll.pt, events.GenPos.pt)
-    pt_ms = _pt_rel(coll.pt, gen_sum_pt)
-
-    dr_match_ge = (dr_to_ge < 0.1) & (coll.charge == -1) & pt_me
-    dr_match_gp = (dr_to_gp < 0.1) & (coll.charge == +1) & pt_mp
-
-    pt_ok_ge = pt_me | pt_ms
-    pt_ok_gp = pt_mp | pt_ms
-
-    merged_i = (dr_to_ge < 0.1) & (dr_to_gp < 0.1) & (
-        ((coll.charge == -1) & pt_ok_ge & ~dr_match_gp & ~_gp_any) |
-        ((coll.charge == +1) & pt_ok_gp & ~dr_match_ge & ~_ge_any)
-    )
-
-    only_ge_i = dr_match_ge & ~merged_i
-    only_gp_i = dr_match_gp & ~merged_i
-    matched_i = merged_i | dr_match_ge | dr_match_gp
-
-    has_merged = ak.any(merged_i,  axis=1)
-    n_matched  = ak.sum(matched_i, axis=1)
-
-    _A = ak.any(only_ge_i, axis=1)
-    _B = ak.any(only_gp_i, axis=1)
-
-    # ~_cat_vertexed is ANDed into each branch (rather than relying solely on
-    # _cat_sep's exclusion, which _cat_merged/_no_ele build on) since a
-    # vertexed event can independently satisfy has_merged/_A/_B -- vertexed
-    # must supersede all of resolved/merged/merged-photon/zero.
-    _cat_sep    = ((_A & _B & ~has_merged) | (has_merged & (n_matched > 1))) & ~_cat_vertexed
-    _cat_merged = ~_cat_sep & has_merged & ~_ge_any & ~_gp_any & ~_cat_vertexed
-    _no_ele     = ~_cat_sep & ~_A & ~_B & ~has_merged & ~_cat_vertexed
-
-    # merged_i alone only encodes exclusivity against a non-electron
-    # alternative (photon/track/conversion) for whichever gen it's *not*
-    # matched to (~_gp_any for the charge==-1/ge-matched branch, ~_ge_any for
-    # the charge==+1/gp-matched branch) -- ANDing in ~_ge_any & ~_gp_any here
-    # completes the exclusivity for the gen it *is* matched to as well,
-    # giving the full per-electron mergedcats.py definition. This is a no-op
-    # wherever is_merged is read back within a _cat_merged-selected event
-    # (mergedcats.fillHistos below), since _cat_merged already requires
-    # ~_ge_any & ~_gp_any event-wide; it matters for consumers (e.g.
-    # appearingtrack.py) that read is_merged without first slicing on
-    # _cat_merged.
-    events['AllLptElectron', 'is_merged']  = merged_i & ~_ge_any & ~_gp_any
-    events['AllLptElectron', 'is_matched'] = matched_i
-    events['AllLptElectron', 'dr_to_ge']   = dr_to_ge
-    events['AllLptElectron', 'dr_to_gp']   = dr_to_gp
-
-    events['cat_merged']        = _cat_merged
-    events['cat_merged_photon'] = _no_ele & _pho_both_any & _photrk_excl
-    events['cat_sep']           = _cat_sep
-    events['cat_zero']          = _no_ele & ~_ge_any & ~_gp_any
-
-def defineGoodMergedCandidates(events,version='v1_Oct2026'):
-    """
-    Tag "good" merged-electron candidates among AllLptElectron and store all
+    Tag "good" aptrk candidates among AllLptElectron and store all
     of them (every passing electron, with all of its fields) as
-    events.merged_candidates, with their per-event count as
-    events.nMergedCandidates. Use selectBestMergedCandidate to pick one per
+    events.aptrk_candidates, with their per-event count as
+    events.nAptrkCandidates. Use selectBestAptrkCandidate to pick one per
     event. Every version requires AllLptElectron.passID (set by electronID,
     which must run first); the additional criteria depend on `version`:
 
     none -- no additional requirement beyond passID.
 
-    v0_iso -- isolation only (the former selectMergedElectronCandidates):
+    v0_iso -- isolation only:
       - dR >= 0.4 to the nearest other AllLptElectron (self excluded)
       - dR >= 0.4 to the nearest PFJet with pt > 30, ignoring any jet that is
         the electron itself (dR < 0.1 and pT(e)/pT(jet) > 0.3) -- a merged ee
-        pair is often clustered into a PFJet of its own, which would
-        otherwise veto the electron against itself. events.PFJet is left
-        untouched.
+        pair is often clustered into a PFJet of its own
 
-    v1_Oct2026 -- an AllLptElectron is good iff:
-      - dR > 0.4 to the nearest other AllLptElectron (self excluded)
-      - dR > 0.4 to the nearest PFJet with pt > 30
-      - |dPhi| > 1 to the nearest PFJet with pt > 30
-      (both jet requirements ignore the electron's own jet, as in v0_iso)
-      - |dxy| > 0.001 cm
-      - log10(|dxy/dz|) > -2
-      - cos(dPhi(e, ptmiss)) > 0.4
+    v1_Nov2026 -- an AllLptElectron is good iff:
+      - dR > 0.2 to the nearest other AllLptElectron (self excluded)
+      - dR > 0.4 to the nearest PFJet with pt > 30, ignoring self-jet
+      - |dxy| > 0.001 cm (10 microns)
+      - log10(|dxy/dz|) > -3
+      - cos(dPhi(e, ptmiss)) > 0.2
       - track chi2 < 15
 
-    v2_Nov2026 -- an AllLptElectron is good iff:
-     - dR > 0.2 to the nearest other AllLptElectron (self excluded)
-     - |dPhi| < 
-
-    Signal only (GenEle present): also sets merged_candidates.isGenMerged, True iff
-    the candidate is matched to both gen electrons (AllLptElectron.is_merged)
-    and the event is not resolved, i.e. it's in cat_merged (which excludes
-    cat_sep and cat_vertexed) -- see computeMergedCatVars, which is run here
-    if it hasn't been already.
+    Signal only (GenEle present): AllLptElectron.isGenAptrk (and so
+    aptrk_candidates.isGenAptrk) marks the gen-truth aptrk electron in events
+    whose truth_category is 'aptrk' -- see setEventTruthCats, which is run
+    here if it hasn't been already.
     """
     eles = events.AllLptElectron
 
@@ -493,80 +182,347 @@ def defineGoodMergedCandidates(events,version='v1_Oct2026'):
     dr_ee = ak.where(idx[:,:,None] == idx[:,None,:],np.inf,dr_ee)
     min_dr_ee = ak.fill_none(ak.min(dr_ee,axis=-1),999)
 
-    # dR/dPhi to nearest PFJet with pt > 30, ignoring the jet that is the
+    # dR to nearest PFJet with pt > 30, ignoring the jet that is the
     # electron itself (dR < 0.1 and pT(e)/pT(jet) > 0.3)
     jets = events.PFJet
     jets = jets[jets.pt > 30]
     dr_ej = deltaR(eles.eta[:,:,None],eles.phi[:,:,None],jets.eta[:,None,:],jets.phi[:,None,:])
-    dphi_ej = np.abs(deltaPhi(eles.phi[:,:,None],jets.phi[:,None,:]))
     self_jet = (dr_ej < 0.1) & (eles.pt[:,:,None]/jets.pt[:,None,:] > 0.3)
     dr_ej = ak.where(self_jet,np.inf,dr_ej)
-    dphi_ej = ak.where(self_jet,np.inf,dphi_ej)
     min_dr_j = ak.fill_none(ak.min(dr_ej,axis=-1),999)
-    min_dphi_j = ak.fill_none(ak.min(dphi_ej,axis=-1),999)
     abs_dxy = np.abs(eles.dxy)
     log_dxy_dz = np.log10(abs_dxy/np.abs(eles.dz))
     cos_dphi_met = np.cos(deltaPhi(eles.phi,events.PFMET.phi))
 
-    ele_iso = min_dr_ee > 0.4
+    ele_iso = min_dr_ee > 0.2
     jet_iso = min_dr_j > 0.4
-    jet_dphi = min_dphi_j > 1.0
     dxy = abs_dxy > 0.001
-    logdxydz = log_dxy_dz > -2
-    met_dphi = cos_dphi_met > 0.4
+    logdxydz = log_dxy_dz > -3
+    met_dphi = cos_dphi_met > 0.2
     chi2 = eles.trkChi2 < 15
 
     if version == 'none':
-        events['AllLptElectron','isGoodMerged'] = ak.values_astype(ak.ones_like(eles.pt),bool)
+        events['AllLptElectron','isGoodAptrk'] = ak.values_astype(ak.ones_like(eles.pt),bool)
     elif version == 'v0_iso':
-        events['AllLptElectron','isGoodMerged'] = (min_dr_ee >= 0.4) & (min_dr_j >= 0.4)
-    elif version == 'v1_Oct2026':
-        events['AllLptElectron','isGoodMerged'] = ele_iso & jet_iso & jet_dphi & dxy & logdxydz & met_dphi & chi2
+        events['AllLptElectron','isGoodAptrk'] = (min_dr_ee >= 0.4) & (min_dr_j >= 0.4)
+    elif version == 'v1_Nov2026':
+        events['AllLptElectron','isGoodAptrk'] = ele_iso & jet_iso & dxy & logdxydz & met_dphi & chi2
     else:
-        raise ValueError(f"defineGoodMergedCandidates: unknown version '{version}'")
+        raise ValueError(f"defineGoodAptrkCandidates: unknown version '{version}'")
 
     # all versions: candidates must also pass the electron ID defined in electronID
-    events['AllLptElectron','isGoodMerged'] = events.AllLptElectron.isGoodMerged & events.AllLptElectron.passID
+    events['AllLptElectron','isGoodAptrk'] = events.AllLptElectron.isGoodAptrk & events.AllLptElectron.passID
 
-    if 'GenEle' in events.fields:
-        if 'is_merged' not in events.AllLptElectron.fields or 'cat_merged' not in events.fields:
-            computeMergedCatVars(events)
-        events['AllLptElectron','isGenMerged'] = events.AllLptElectron.is_merged & events.cat_merged
+    if 'GenEle' in events.fields and 'isGenAptrk' not in events.AllLptElectron.fields:
+        setEventTruthCats(events)
 
-    events.__setitem__("merged_candidates",events.AllLptElectron[events.AllLptElectron.isGoodMerged])
-    events.__setitem__("nMergedCandidates",ak.count(events.merged_candidates.pt,axis=1))
+    events.__setitem__("aptrk_candidates",events.AllLptElectron[events.AllLptElectron.isGoodAptrk])
+    events.__setitem__("nAptrkCandidates",ak.count(events.aptrk_candidates.pt,axis=1))
 
-def selectBestMergedCandidate(events,version='v1_Oct2026'):
+def selectBestAptrkCandidate(events,version='v1_Nov2026'):
     """
-    Pick one merged-electron candidate per event from events.merged_candidates
-    (see defineGoodMergedCandidates). Stored as events.best_merged, the
+    Pick one aptrk candidate per event from events.aptrk_candidates
+    (see defineGoodAptrkCandidates). Stored as events.best_aptrk, the
     selected AllLptElectron record (all fields intact), or None if the event
     has no candidates. `version` should match the one passed to
-    defineGoodMergedCandidates; the ranking depends on it:
+    defineGoodAptrkCandidates; the ranking depends on it:
 
-    none, v0_iso, v1_Oct2026 -- smallest |dPhi(e, ptmiss)|
+    none, v0_iso, v1_Nov2026 -- smallest |dPhi(e, ptmiss)|
     """
-    cands = events.merged_candidates
-    if version in ('none','v0_iso','v1_Oct2026'):
+    cands = events.aptrk_candidates
+    if version in ('none','v0_iso','v1_Nov2026'):
         score = np.abs(deltaPhi(cands.phi,events.PFMET.phi))
     else:
-        raise ValueError(f"selectBestMergedCandidate: unknown version '{version}'")
-    best_merged = ak.firsts(cands[ak.argmin(score,axis=1,keepdims=True)])
-    events.__setitem__("best_merged",best_merged)
+        raise ValueError(f"selectBestAptrkCandidate: unknown version '{version}'")
+    best_aptrk = ak.firsts(cands[ak.argmin(score,axis=1,keepdims=True)])
+    events.__setitem__("best_aptrk",best_aptrk)
 
-def computeMergedVars(events,good_merged='v1_Oct2026'):
+def computeAptrkVars(events,good_aptrk='v1_Nov2026'):
     """
-    Run all merged-electron routines so their outputs are always present in
-    the event arrays: computeMergedCatVars (signal-only categorization),
-    defineGoodMergedCandidates (merged_candidates/nMergedCandidates, using
-    version good_merged), and selectBestMergedCandidate (best_merged, same
-    version). No-op if AllLptElectron isn't present (not in all ntuple eras).
+    Run defineGoodAptrkCandidates and selectBestAptrkCandidate with version
+    good_aptrk. Needs electronID first. No-op without AllLptElectron.
     """
     if 'AllLptElectron' not in events.fields:
         return
-    computeMergedCatVars(events)
-    defineGoodMergedCandidates(events,version=good_merged)
-    selectBestMergedCandidate(events,version=good_merged)
+    defineGoodAptrkCandidates(events,version=good_aptrk)
+    selectBestAptrkCandidate(events,version=good_aptrk)
+
+TRUTH_MATCH_DR = 0.1
+# ECAL entrance surface used by ecalEntranceVariables (cmsswParticlePropagator):
+# barrel radius and endcap |z|, in cm, and the CMS solenoid field in T
+_ECAL_R_CM, _ECAL_Z_CM, _BFIELD_T = 129.0, 320.9, 3.8
+
+def _ecalBendPhi(pt, ecal_eta):
+    """Azimuthal bending (rad, unsigned) of a track of transverse momentum pt
+    (GeV) from the beamline to the ECAL entrance at pseudorapidity ecal_eta:
+    asin(0.3 B r / (2 pT)), with r the transverse radius of the entrance
+    point (barrel radius, or the endcap face radius |z|/|sinh(eta)|).
+    Origin at the beamline, so displacement is ignored. Saturates at pi/2 for
+    tracks that curl up before reaching r.
+    """
+    r_m = np.minimum(_ECAL_R_CM, _ECAL_Z_CM / np.abs(np.sinh(ecal_eta))) / 100.
+    pt_safe = ak.where(pt > 0, pt, np.nan)
+    return np.arcsin(np.minimum(1., 0.3 * _BFIELD_T * r_m / (2. * pt_safe)))
+
+def truthMatch(reco, gen):
+    """
+    Gen-match definition shared by every setEventTruthCats category. Gen and
+    reco are compared at the ECAL surface: the gen's ecalEta/ecalPhi against
+    the reco object's ecalEta/ecalPhi (both set by ecalEntranceVariables),
+    or the reco object's eta/phi if it has no ecalEta (photons, whose eta/phi
+    already points from the PV to the supercluster).
+
+    Photons (no ecalEta): plain cone, dR < TRUTH_MATCH_DR.
+    Tracks (ecalEta present): a mismeasured track pT changes only the bending
+    to the ECAL, i.e. shifts the extrapolated position in phi, not eta. The
+    window is therefore widened in phi by the difference in bending between
+    the reco and the gen pT (_ecalBendPhi, evaluated at the gen's ECAL eta):
+        |dEta| < TRUTH_MATCH_DR  and
+        |dPhi| < TRUTH_MATCH_DR + |bend(pT_reco) - bend(pT_gen)|
+    Without this, a partner whose pT is under-measured by ~2x lands
+    0.1-0.35 in phi from its gen at the ECAL and fails the match, so a
+    resolved pair is categorized as aptrk.
+
+      reco -- jagged per-event object collection (e.g. events.AllLptElectron,
+              events.Photon)
+      gen  -- one gen particle per event (events.GenEle or events.GenPos)
+    Returns (mask, score), both shaped like reco:
+      mask  -- bool, inside the window above
+      score -- dR at the ECAL surface, lower = better (not the window, so
+               electron and photon scores stay comparable); inf where it
+               can't be computed (gen or reco propagation failed, ecalEta NaN)
+    pT and charge requirements are applied by the categories themselves, not
+    here.
+    """
+    if 'ecalEta' in reco.fields:
+        reco_eta, reco_phi = reco.ecalEta, reco.ecalPhi
+    else:
+        reco_eta, reco_phi = reco.eta, reco.phi
+    dr = deltaR(reco_eta, reco_phi, gen.ecalEta, gen.ecalPhi)
+    score = ak.where(np.isnan(dr), np.inf, dr)
+    if 'ecalEta' not in reco.fields:
+        return score < TRUTH_MATCH_DR, score
+
+    deta = np.abs(reco_eta - gen.ecalEta)
+    dphi = np.abs(deltaPhi(reco_phi, gen.ecalPhi))
+    dphi_max = TRUTH_MATCH_DR + np.abs(_ecalBendPhi(reco.pt, gen.ecalEta)
+                                       - _ecalBendPhi(gen.pt, gen.ecalEta))
+    # NaN anywhere (failed propagation) compares False -> no match
+    mask = (deta < TRUTH_MATCH_DR) & (dphi < dphi_max) & np.isfinite(score)
+    return mask, score
+
+# setEventTruthCats category names, in priority order (first one that applies wins)
+# aptrk: a Photon within this dR of an electron's supercluster (Photon eta/phi
+# vs AllLptElectron scEta/scPhi) is taken to be that electron's own ECAL cluster
+SAME_CLUSTER_DR = 0.05
+
+TRUTH_CATS = ['vertexed','resolved','aptrk','merged_photon','ele_photon','two_photon',
+              'single_photon','zero','other']
+
+def setEventTruthCats(events):
+    """
+    Set events.truth_category: one string per event naming the first of these
+    truth categories that applies (earlier entries take priority). Signal MC
+    only: no-op if GenEle isn't present. "Matched" always means truthMatch.
+    pT within 100% means |pT(reco) - pT(gen)|/pT(gen) < 1.
+
+    vertexed      -- at least one good lptvtx (defineGoodLptVertices, version
+                     'v15acr'), and the selected (lowest-chi2) one is
+                     truth-matched (sel_lptvtx.isMatched)
+    resolved      -- GenEle and GenPos each matched to a different AllLptElectron,
+                     each with pT within 100% of its gen and the same charge
+    aptrk         -- one gen matched to an AllLptElectron with pT within 100%
+                     of that gen and the same charge, and the other gen matched
+                     to no other AllLptElectron and no Photon other than the
+                     electron's own ECAL cluster (Photon within SAME_CLUSTER_DR
+                     of the electron's scEta/scPhi). The other gen may match the
+                     same electron (merged) or nothing (single)
+    merged_photon -- one Photon matched to both gens; for each gen, no other AllLptElectron or Photon has a
+                     better (lower) match score; reco pT within 100% of the
+                     leading gen pT or of the gen pT sum
+    ele_photon    -- one gen matched to an AllLptElectron with pT within 100% and
+                     the same charge, the other gen matched to a Photon with pT
+                     within 100%
+    two_photon    -- GenEle and GenPos each matched to a different Photon, each
+                     with pT within 100% of its gen
+    single_photon -- one gen matched to a Photon with pT within 100%, and the
+                     other gen matched to no AllLptElectron and no other Photon
+    zero          -- neither gen matched to any AllLptElectron or Photon
+    other         -- none of the above
+
+    Side effect: the vertexed step (re)sets lptvtx.isGood, good_lptvtx,
+    nGoodLptVtx and sel_lptvtx using version 'v15acr'. Needs
+    AllLptElectron.passID (electronID) to have run. Runs ecalEntranceVariables
+    if GenEle.ecalEta isn't set yet.
+    """
+    if 'GenEle' not in events.fields:
+        return
+    if 'ecalEta' not in events.GenEle.fields:
+        ecalEntranceVariables(events)
+
+    ge, gp = events.GenEle, events.GenPos
+    eles, phos = events.AllLptElectron, events.Photon
+
+    def _pt_ok(obj_pt, gen_pt):
+        return np.abs(obj_pt - gen_pt) / gen_pt < 1.0
+
+    def _best(mask, score):
+        # per-event lowest score among matched objects (inf if none)
+        return ak.fill_none(ak.min(ak.where(mask, score, np.inf), axis=1), np.inf)
+
+    def _n(mask):
+        return ak.sum(mask, axis=1)
+
+    # vertexed: lowest-chi2 good lptvtx is truth-matched
+    if 'e1' not in events.lptvtx.fields:
+        lptvtxElectronConnection(events)
+    defineGoodLptVertices(events, version='v15acr')
+    selectBestLptVertex(events)
+    vertexed = (events.nGoodLptVtx > 0) & ak.fill_none(events.sel_lptvtx.isMatched, False)
+
+    mE_ge, sE_ge = truthMatch(eles, ge)
+    mE_gp, sE_gp = truthMatch(eles, gp)
+    mP_ge, sP_ge = truthMatch(phos, ge)
+    mP_gp, sP_gp = truthMatch(phos, gp)
+
+    gen_sum_pt  = ge.pt + gp.pt
+    gen_lead_pt = np.maximum(ge.pt, gp.pt)
+
+    # best match score per gen over all AllLptElectrons and Photons
+    best_ge = np.minimum(_best(mE_ge, sE_ge), _best(mP_ge, sP_ge))
+    best_gp = np.minimum(_best(mE_gp, sE_gp), _best(mP_gp, sP_gp))
+
+    # resolved: the charge requirement (-1 for GenEle, +1 for GenPos) means
+    # one electron can't satisfy both, so the two electrons are automatically different
+    ele_ge = mE_ge & _pt_ok(eles.pt, ge.pt) & (eles.charge == -1)
+    ele_gp = mE_gp & _pt_ok(eles.pt, gp.pt) & (eles.charge == +1)
+    resolved = ak.any(ele_ge, axis=1) & ak.any(ele_gp, axis=1)
+
+    # aptrk: electron i good for one gen; other gen matched to no electron
+    # except i (so i may be merged), and to no photon except ones that are
+    # i's own ECAL cluster (photon within SAME_CLUSTER_DR of i's supercluster)
+    pairs = ak.cartesian({'e': eles,
+                          'p': ak.zip({'eta': phos.eta, 'phi': phos.phi,
+                                       'm_ge': mP_ge, 'm_gp': mP_gp})},
+                         nested=True)  # [event][electron][photon]
+    same_cluster = deltaR(pairs.p.eta, pairs.p.phi, pairs.e.scEta, pairs.e.scPhi) < SAME_CLUSTER_DR
+    # per electron: photons matched to each gen that are not that electron's cluster
+    nP_ge_other = ak.sum(pairs.p.m_ge & ~same_cluster, axis=2)
+    nP_gp_other = ak.sum(pairs.p.m_gp & ~same_cluster, axis=2)
+    aptrk_i = (
+        (ele_ge & (_n(mE_gp) - mE_gp == 0) & (nP_gp_other == 0)) |
+        (ele_gp & (_n(mE_ge) - mE_ge == 0) & (nP_ge_other == 0))
+    )
+    aptrk = ak.any(aptrk_i, axis=1)
+
+    # merged_photon: one Photon is the best (or tied-best) match for both gens
+    merged_photon = ak.any(mP_ge & mP_gp
+                           & (sP_ge <= best_ge) & (sP_gp <= best_gp)
+                           & (_pt_ok(phos.pt, gen_lead_pt) | _pt_ok(phos.pt, gen_sum_pt)),
+                           axis=1)
+
+    pho_ge = mP_ge & _pt_ok(phos.pt, ge.pt)
+    pho_gp = mP_gp & _pt_ok(phos.pt, gp.pt)
+
+    # ele_photon: good electron for one gen, good photon for the other
+    # (different collections, so automatically different objects)
+    ele_photon = (
+        (ak.any(ele_ge, axis=1) & ak.any(pho_gp, axis=1)) |
+        (ak.any(ele_gp, axis=1) & ak.any(pho_ge, axis=1))
+    )
+
+    # two_photon: good photon for each gen, and they are different photons.
+    # Photons have no charge cut, so one photon can pass both; the only case
+    # with no distinct pair is when each gen has exactly one good photon and
+    # it's the same one.
+    n_pho_ge, n_pho_gp = _n(pho_ge), _n(pho_gp)
+    two_photon = ((n_pho_ge > 0) & (n_pho_gp > 0)
+                  & ~((n_pho_ge == 1) & (n_pho_gp == 1) & ak.any(pho_ge & pho_gp, axis=1)))
+
+    # single_photon: photon j good for one gen; other gen matched to no
+    # electron, and to no photon except j
+    single_photon = (
+        ak.any(pho_ge & (_n(mP_gp) - mP_gp == 0) & (_n(mE_gp) == 0), axis=1) |
+        ak.any(pho_gp & (_n(mP_ge) - mP_ge == 0) & (_n(mE_ge) == 0), axis=1)
+    )
+
+    zero = ~ak.any(mE_ge | mE_gp, axis=1) & ~ak.any(mP_ge | mP_gp, axis=1)
+
+    flags = [vertexed, resolved, aptrk, merged_photon, ele_photon, two_photon,
+             single_photon, zero]
+    flags = [ak.to_numpy(ak.fill_none(f, False)).astype(bool) for f in flags]
+    codes = np.select(flags, np.arange(len(flags)), default=len(flags))
+    events['truth_category'] = ak.Array(np.array(TRUTH_CATS)[codes].tolist())
+    # per electron: the aptrk electron, in an event whose (priority-ordered)
+    # category is aptrk, i.e. not vertexed or resolved
+    events['AllLptElectron', 'isGenAptrk'] = aptrk_i & (events.truth_category == 'aptrk')
+
+def setEventTruthNMatches(events):
+    """
+    Set per-event counts (0, 1 or 2) of reco objects gen-matched to GenEle/GenPos,
+    using the same "good" match definitions as setEventTruthCats:
+      electron -- AllLptElectron, truthMatch, pT within 100% of the gen, same charge
+                  (-1 for GenEle, +1 for GenPos)
+      photon   -- Photon, truthMatch, pT within 100% of the gen
+    Each gen picks its single best (lowest-dR) good match; the count is the number
+    of distinct objects picked, so one object that is best for both gens (merged)
+    counts once.
+
+      events.nRecoEleMatches -- best match searched among AllLptElectrons only
+      events.nRecoPhoMatches -- best match searched among Photons only
+      events.nRecoMatches    -- best match searched among AllLptElectrons and Photons
+                                together (an electron wins a dR tie), so this is
+                                not in general nRecoEleMatches + nRecoPhoMatches
+
+    Signal MC only: no-op if GenEle isn't present. Runs ecalEntranceVariables if
+    GenEle.ecalEta isn't set yet.
+    """
+    if 'GenEle' not in events.fields:
+        return
+    if 'ecalEta' not in events.GenEle.fields:
+        ecalEntranceVariables(events)
+
+    ge, gp = events.GenEle, events.GenPos
+    eles, phos = events.AllLptElectron, events.Photon
+
+    def _pt_ok(obj_pt, gen_pt):
+        return np.abs(obj_pt - gen_pt) / gen_pt < 1.0
+
+    def _best(mask, score):
+        # per event: (lowest score among good matches or inf, its index or -1)
+        s = ak.where(mask, score, np.inf)
+        idx = ak.argmin(s, axis=1, keepdims=True)
+        best = ak.to_numpy(ak.fill_none(ak.firsts(s[idx]), np.inf))
+        idx = ak.to_numpy(ak.fill_none(ak.firsts(idx), -1))
+        return best, np.where(np.isfinite(best), idx, -1)
+
+    mE_ge, sE_ge = truthMatch(eles, ge)
+    mE_gp, sE_gp = truthMatch(eles, gp)
+    mP_ge, sP_ge = truthMatch(phos, ge)
+    mP_gp, sP_gp = truthMatch(phos, gp)
+
+    bE_ge, iE_ge = _best(mE_ge & _pt_ok(eles.pt, ge.pt) & (eles.charge == -1), sE_ge)
+    bE_gp, iE_gp = _best(mE_gp & _pt_ok(eles.pt, gp.pt) & (eles.charge == +1), sE_gp)
+    bP_ge, iP_ge = _best(mP_ge & _pt_ok(phos.pt, ge.pt), sP_ge)
+    bP_gp, iP_gp = _best(mP_gp & _pt_ok(phos.pt, gp.pt), sP_gp)
+
+    def _n_distinct(id_ge, id_gp):
+        # id = -1 means no match; equal ids >= 0 mean the same object
+        has_ge, has_gp = id_ge >= 0, id_gp >= 0
+        return (has_ge.astype(int) + has_gp.astype(int)
+                - (has_ge & has_gp & (id_ge == id_gp)).astype(int))
+
+    events['nRecoEleMatches'] = _n_distinct(iE_ge, iE_gp)
+    events['nRecoPhoMatches'] = _n_distinct(iP_ge, iP_gp)
+
+    # combined: encode the chosen object as a global id (electrons 0..N-1,
+    # photons offset by the per-event electron count) so ids are comparable
+    n_eles = ak.to_numpy(ak.num(eles, axis=1))
+    def _combined_id(bE, iE, bP, iP):
+        use_ele = (iE >= 0) & (bE <= bP)
+        return np.where(use_ele, iE, np.where(iP >= 0, iP + n_eles, -1))
+    events['nRecoMatches'] = _n_distinct(_combined_id(bE_ge, iE_ge, bP_ge, iP_ge),
+                                         _combined_id(bE_gp, iE_gp, bP_gp, iP_gp))
 
 def jetBtag(events,year):
     year = str(year)
@@ -760,8 +716,6 @@ def selectBestVertex(events):
 
 def hasGoodVertex(events, info, good_vtx='v15acr'):
     defineGoodVertices(events,version=good_vtx) # define "good" vertices based on whether associated electrons pass ID cuts
-    if 'AllLptElectron' in events.fields: # lptvtx pool (not present in all ntuple eras); no event selection on it
-        defineGoodLptVertices(events,version=good_vtx)
     events = events[events.nGoodVtx > 0]
     events = defineVertexInfo(events, info)
     return events
@@ -890,6 +844,11 @@ def computeExtraVariables(events,info):
             projectGenLxyLptvtx(events)
         events['GenJetMETdPhi'] = np.abs(deltaPhi(events.GenJet.phi[:,0],events.GenMET.phi))
     ecalEntranceVariables(events) # eta/phi at the ECAL entrance for gen (signal) and reco electrons
+    # gen-truth categories / match counts (need the ECAL-entrance variables above);
+    # both use AllLptElectron and Photon, which aren't present in all ntuple eras
+    if info['type'] == 'signal' and 'AllLptElectron' in events.fields and 'Photon' in events.fields:
+        setEventTruthCats(events)
+        setEventTruthNMatches(events)
     return events
 
 def miscExtraVariablesSignal(events):
@@ -1364,16 +1323,17 @@ def makeBDTv2Inputs(events): # Legacy BDT; not used anymore
 
     return input
 
-def _log10_floor(x, floor=1e-4):
-    # same log-scaling as configs/histo_configs/corrmatrix.py: values at/below the floor are clamped to it
-    return np.log10(np.maximum(x, floor))
+def _log10_floor(x, floor=1e-4, ceil=1e8):
+    # same as skimmerTools._log10_floor: values clamped to [floor, ceil] before the log, so x = 0 or x = inf
+    # can't give -inf/+inf (XGBoost rejects them)
+    return np.log10(np.clip(x, floor, ceil))
 
 def _clip_ratio(x, hi=10):
     # same as skimmerTools._clip_ratio: inf (x/0) clipped to hi, nan (0/0) kept as XGBoost's missing value
     return np.clip(x, 0, hi)
 
-def _mele_METdPhi(events):
-    return np.abs(deltaPhi(events.best_merged.phi, events.PFMET.phi))
+def _aptrk_METdPhi(events):
+    return np.abs(deltaPhi(events.best_aptrk.phi, events.PFMET.phi))
 
 # Definitions of the BDT input variables, keyed by the names used in trainBDT/feature_sets.py.
 # These must match the columns written to the training h5 by skimmerTools (Skimmer.process).
@@ -1397,47 +1357,47 @@ BDT_VARIABLES = {
     'met_pt':                lambda events: events.PFMET.pt.to_numpy(),
     'HT':                    lambda events: ak.sum(events.PFJet.pt,axis=1).to_numpy(),
     'nJets':                 lambda events: ak.num(events.PFJet.pt,axis=1).to_numpy(),
-    # merged-electron candidate (events.best_merged, see computeMergedVars), as in skimmerTools.makeMergedBDTInputs
-    'mele_pt':               lambda events: events.best_merged.pt.to_numpy(),
-    'mele_eta':              lambda events: events.best_merged.eta.to_numpy(),
-    'mele_log10_dxy':        lambda events: _log10_floor(np.abs(events.best_merged.dxy)).to_numpy(),
-    'mele_log10_dxy_signif': lambda events: _log10_floor(np.abs(events.best_merged.dxy)/events.best_merged.dxyErr).to_numpy(),
-    'mele_log10_dz':         lambda events: _log10_floor(np.abs(events.best_merged.dz)).to_numpy(),
-    'mele_log10_dz_signif':  lambda events: _log10_floor(np.abs(events.best_merged.dz)/events.best_merged.dzErr).to_numpy(),
-    'mele_logDxyDz':         lambda events: np.log10(np.abs(events.best_merged.dxy/events.best_merged.dz)).to_numpy(),
-    'mele_METdPhi':          lambda events: _mele_METdPhi(events).to_numpy(),
-    'mele_cosMETdPhi':       lambda events: np.cos(_mele_METdPhi(events)).to_numpy(),
+    # aptrk candidate (events.best_aptrk, see computeAptrkVars), as in skimmerTools.makeAptrkBDTInputs
+    'aptrk_pt':               lambda events: events.best_aptrk.pt.to_numpy(),
+    'aptrk_eta':              lambda events: events.best_aptrk.eta.to_numpy(),
+    'aptrk_log10_dxy':        lambda events: _log10_floor(np.abs(events.best_aptrk.dxy)).to_numpy(),
+    'aptrk_log10_dxy_signif': lambda events: _log10_floor(np.abs(events.best_aptrk.dxy)/events.best_aptrk.dxyErr).to_numpy(),
+    'aptrk_log10_dz':         lambda events: _log10_floor(np.abs(events.best_aptrk.dz)).to_numpy(),
+    'aptrk_log10_dz_signif':  lambda events: _log10_floor(np.abs(events.best_aptrk.dz)/events.best_aptrk.dzErr).to_numpy(),
+    'aptrk_logDxyDz':         lambda events: _log10_floor(np.abs(events.best_aptrk.dxy/events.best_aptrk.dz)).to_numpy(),
+    'aptrk_METdPhi':          lambda events: _aptrk_METdPhi(events).to_numpy(),
+    'aptrk_cosMETdPhi':       lambda events: np.cos(_aptrk_METdPhi(events)).to_numpy(),
     # Lxy estimate |dxy|/sin(dPhi(e, ptmiss))
-    'mele_log10_lxyEst':     lambda events: _log10_floor(np.abs(events.best_merged.dxy)/np.sin(_mele_METdPhi(events))).to_numpy(),
-    'mele_mindRj':           lambda events: events.best_merged.mindRj.to_numpy(),
-    'mele_mindPhiJ':         lambda events: events.best_merged.mindPhiJ.to_numpy(),
-    'mele_dRj0':             lambda events: events.best_merged.dRj0.to_numpy(),
-    'mele_log10_trkChi2':    lambda events: _log10_floor(events.best_merged.trkChi2).to_numpy(),
-    'mele_trkProb':          lambda events: events.best_merged.trkProb.to_numpy(),
-    'mele_numTrackerHits':   lambda events: events.best_merged.numTrackerHits.to_numpy(),
-    'mele_numPixHits':       lambda events: events.best_merged.numPixHits.to_numpy(),
-    'mele_ID':               lambda events: events.best_merged.ID.to_numpy(),
-    'mele_log10_PFRelIso':   lambda events: _log10_floor(events.best_merged.PFRelIso).to_numpy(),
-    'mele_log10_miniRelIso': lambda events: _log10_floor(events.best_merged.miniRelIso).to_numpy(),
-    'mele_log10_trkRelIso':  lambda events: _log10_floor(events.best_merged.trkRelIso).to_numpy(),
-    'mele_HoverE':           lambda events: events.best_merged.HoverE.to_numpy(),
-    'mele_EoverPInv':        lambda events: events.best_merged.abs1overEm1overP.to_numpy(),
-    'mele_dEtaSeed':         lambda events: events.best_merged.absdEtaSeed.to_numpy(),
-    'mele_dPhiIn':           lambda events: events.best_merged.absdPhiIn.to_numpy(),
-    'mele_sigmaIetaIeta':    lambda events: events.best_merged.full55sigmaIetaIeta.to_numpy(),
-    'mele_scEtaWidth':       lambda events: events.best_merged.scEtaWidth.to_numpy(),
-    'mele_scPhiWidth':       lambda events: events.best_merged.scPhiWidth.to_numpy(),
-    'mele_r9':               lambda events: np.minimum(events.best_merged.full55r9, 2).to_numpy(),
-    'mele_sigmaIphiIphi':    lambda events: np.minimum(events.best_merged.full55sigmaIphiIphi, 0.1).to_numpy(),
-    'mele_e1x5Frac':         lambda events: _clip_ratio(events.best_merged.full55e1x5/events.best_merged.full55e5x5).to_numpy(),
-    'mele_e2x5Frac':         lambda events: _clip_ratio(events.best_merged.full55e2x5Max/events.best_merged.full55e5x5).to_numpy(),
-    'mele_scNClus':          lambda events: events.best_merged.scClustersSize.to_numpy(),
-    'mele_scEoverP':         lambda events: _clip_ratio(events.best_merged.scEnergy/(events.best_merged.pt*np.cosh(events.best_merged.eta))).to_numpy(),
-    'mele_scRawFrac':        lambda events: _clip_ratio(events.best_merged.scRawE/events.best_merged.scEnergy).to_numpy(),
-    'mele_log10_dEtaSCTrk':  lambda events: _log10_floor(np.abs(events.best_merged.scEta - events.best_merged.eta)).to_numpy(),
-    'mele_missingInnerHits': lambda events: events.best_merged.expMissingInnerHits.to_numpy(),
-    'mele_conversionVeto':   lambda events: ak.values_astype(events.best_merged.conversionVeto,int).to_numpy(),
-    'mele_svProxyVxy':       lambda events: events.best_merged.svProxyVxy.to_numpy(),
+    'aptrk_log10_lxyEst':     lambda events: _log10_floor(np.abs(events.best_aptrk.dxy)/np.sin(_aptrk_METdPhi(events))).to_numpy(),
+    'aptrk_mindRj':           lambda events: events.best_aptrk.mindRj.to_numpy(),
+    'aptrk_mindPhiJ':         lambda events: events.best_aptrk.mindPhiJ.to_numpy(),
+    'aptrk_dRj0':             lambda events: events.best_aptrk.dRj0.to_numpy(),
+    'aptrk_log10_trkChi2':    lambda events: _log10_floor(events.best_aptrk.trkChi2).to_numpy(),
+    'aptrk_trkProb':          lambda events: events.best_aptrk.trkProb.to_numpy(),
+    'aptrk_numTrackerHits':   lambda events: events.best_aptrk.numTrackerHits.to_numpy(),
+    'aptrk_numPixHits':       lambda events: events.best_aptrk.numPixHits.to_numpy(),
+    'aptrk_ID':               lambda events: events.best_aptrk.ID.to_numpy(),
+    'aptrk_log10_PFRelIso':   lambda events: _log10_floor(events.best_aptrk.PFRelIso).to_numpy(),
+    'aptrk_log10_miniRelIso': lambda events: _log10_floor(events.best_aptrk.miniRelIso).to_numpy(),
+    'aptrk_log10_trkRelIso':  lambda events: _log10_floor(events.best_aptrk.trkRelIso).to_numpy(),
+    'aptrk_HoverE':           lambda events: events.best_aptrk.HoverE.to_numpy(),
+    'aptrk_EoverPInv':        lambda events: events.best_aptrk.abs1overEm1overP.to_numpy(),
+    'aptrk_dEtaSeed':         lambda events: events.best_aptrk.absdEtaSeed.to_numpy(),
+    'aptrk_dPhiIn':           lambda events: events.best_aptrk.absdPhiIn.to_numpy(),
+    'aptrk_sigmaIetaIeta':    lambda events: events.best_aptrk.full55sigmaIetaIeta.to_numpy(),
+    'aptrk_scEtaWidth':       lambda events: events.best_aptrk.scEtaWidth.to_numpy(),
+    'aptrk_scPhiWidth':       lambda events: events.best_aptrk.scPhiWidth.to_numpy(),
+    'aptrk_r9':               lambda events: np.minimum(events.best_aptrk.full55r9, 2).to_numpy(),
+    'aptrk_sigmaIphiIphi':    lambda events: np.minimum(events.best_aptrk.full55sigmaIphiIphi, 0.1).to_numpy(),
+    'aptrk_e1x5Frac':         lambda events: _clip_ratio(events.best_aptrk.full55e1x5/events.best_aptrk.full55e5x5).to_numpy(),
+    'aptrk_e2x5Frac':         lambda events: _clip_ratio(events.best_aptrk.full55e2x5Max/events.best_aptrk.full55e5x5).to_numpy(),
+    'aptrk_scNClus':          lambda events: events.best_aptrk.scClustersSize.to_numpy(),
+    'aptrk_scEoverP':         lambda events: _clip_ratio(events.best_aptrk.scEnergy/(events.best_aptrk.pt*np.cosh(events.best_aptrk.eta))).to_numpy(),
+    'aptrk_scRawFrac':        lambda events: _clip_ratio(events.best_aptrk.scRawE/events.best_aptrk.scEnergy).to_numpy(),
+    'aptrk_log10_dEtaSCTrk':  lambda events: _log10_floor(np.abs(events.best_aptrk.scEta - events.best_aptrk.eta)).to_numpy(),
+    'aptrk_missingInnerHits': lambda events: events.best_aptrk.expMissingInnerHits.to_numpy(),
+    'aptrk_conversionVeto':   lambda events: ak.values_astype(events.best_aptrk.conversionVeto,int).to_numpy(),
+    'aptrk_svProxyVxy':       lambda events: events.best_aptrk.svProxyVxy.to_numpy(),
 }
 
 def makeBDTinputs(events, features="comb11"):

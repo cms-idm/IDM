@@ -26,9 +26,9 @@ import plotTools as ptools
 
 class Skimmer:
     def __init__(self,fileList,cuts,max_samples=-1,max_files_per_samp=-1,last_cut=None,slimFileList=None,bdt_type='vertexed'):
-        # which BDT inputs to make: 'vertexed' (makeBDTInputs) or 'merged' (makeMergedBDTInputs)
-        if bdt_type not in ('vertexed','merged'):
-            raise ValueError(f"bdt_type must be 'vertexed' or 'merged', got '{bdt_type}'")
+        # which BDT inputs to make: 'vertexed' (makeBDTInputs) or 'aptrk' (makeAptrkBDTInputs)
+        if bdt_type not in ('vertexed','aptrk'):
+            raise ValueError(f"bdt_type must be 'vertexed' or 'aptrk', got '{bdt_type}'")
         self.bdt_type = bdt_type
 
         # load in file config
@@ -133,7 +133,7 @@ class Skimmer:
 
     def process(self,treename='ntuples/outT',execr="iterative",workers=4):
         fileset = self.sample_locs
-        procClass = makeMergedBDTInputs if self.bdt_type == 'merged' else makeBDTInputs
+        procClass = makeAptrkBDTInputs if self.bdt_type == 'aptrk' else makeBDTInputs
         proc = procClass(self.sample_names,self.sample_info,self.sample_locs,self.cuts,mode=self.mode,last_cut=self.last_cut)
         if execr == "iterative":
             executor = processor.IterativeExecutor()
@@ -327,13 +327,13 @@ def _clip_ratio(x, hi=10):
     # 0/0 = nan is kept and treated by XGBoost as a missing value
     return np.clip(x, 0, hi)
 
-class makeMergedBDTInputs(makeBDTInputs):
-    # BDT inputs for merged-electron candidates (events.best_merged, see analysisSubroutines.computeMergedVars).
+class makeAptrkBDTInputs(makeBDTInputs):
+    # BDT inputs for aptrk candidates (events.best_aptrk, see analysisSubroutines.computeAptrkVars).
     # Same event-level outputs as makeBDTInputs, no vertex quantities; candidate variables mirror
-    # _MELE_VARS in configs/histo_configs/corrmatrix.py, written with a "mele_" prefix.
-    def __init__(self,samples,sampleInfo,fileSet,cutFile,mode='signal',last_cut=None,good_merged='v1_Oct2026'):
+    # _MELE_VARS in configs/histo_configs/corrmatrix.py, written with an "aptrk_" prefix.
+    def __init__(self,samples,sampleInfo,fileSet,cutFile,mode='signal',last_cut=None,aptrk_vers='v1_Nov2026'):
         super().__init__(samples,sampleInfo,fileSet,cutFile,mode=mode,last_cut=last_cut)
-        self.good_merged = good_merged
+        self.aptrk_vers = aptrk_vers
 
     def process(self,events):
         samp = events.metadata["dataset"]
@@ -368,12 +368,12 @@ class makeMergedBDTInputs(makeBDTInputs):
         nJets = ak.count(events.PFJet.pt,axis=1)
         events["nJets"] = nJets
         events = events[nJets>0]
-        # merged-electron categories/candidates (cat_merged, merged_candidates, best_merged, ...)
-        routines.computeMergedVars(events,good_merged=self.good_merged)
-        events = events[~ak.is_none(events.best_merged)]
-        # for signal, only keep events where the selected candidate is gen-merged (cf. selectTrueVertex)
+        # aptrk candidates (aptrk_candidates, nAptrkCandidates, best_aptrk; signal: isGenAptrk)
+        routines.computeAptrkVars(events,good_aptrk=self.aptrk_vers)
+        events = events[~ak.is_none(events.best_aptrk)]
+        # for signal, only keep events where the selected candidate is the gen-truth aptrk electron (cf. selectTrueVertex)
         if info['type'] == "signal":
-            events = events[ak.fill_none(events.best_merged.isGenMerged,False)]
+            events = events[ak.fill_none(events.best_aptrk.isGenAptrk,False)]
 
         ###############################
         ######## CUTS & HISTOS ########
@@ -382,8 +382,8 @@ class makeMergedBDTInputs(makeBDTInputs):
             events, cutName, cutDesc, savePlots = cut(events,info)
 
         # filling outputs dictionary
-        me = events.best_merged
-        me_METdPhi = np.abs(deltaPhi(me.phi, events.PFMET.phi))
+        at = events.best_aptrk
+        at_METdPhi = np.abs(deltaPhi(at.phi, events.PFMET.phi))
 
         outputs['wgt'] = column_accumulator(events["eventWgt"].to_numpy())
         xsec = info['xsec']
@@ -403,56 +403,56 @@ class makeMergedBDTInputs(makeBDTInputs):
         outputs['met_pt'] = column_accumulator(events.PFMET.pt.to_numpy())
         outputs['HT'] = column_accumulator(ak.sum(events.PFJet.pt,axis=1).to_numpy())
         outputs['nJets'] = column_accumulator(ak.num(events.PFJet.pt,axis=1).to_numpy())
-        outputs['nMergedCandidates'] = column_accumulator(events.nMergedCandidates.to_numpy())
+        outputs['nAptrkCandidates'] = column_accumulator(events.nAptrkCandidates.to_numpy())
 
         if info['type'] == 'signal':
-            outputs['mele_isGenMerged'] = column_accumulator(ak.values_astype(me.isGenMerged,int).to_numpy())
+            outputs['aptrk_isGenAptrk'] = column_accumulator(ak.values_astype(at.isGenAptrk,int).to_numpy())
             outputs['m1'] = column_accumulator(events["m1"].to_numpy())
             outputs['delta'] = column_accumulator(events["delta"].to_numpy())
             outputs['ctau'] = column_accumulator(events["ctau"].to_numpy())
 
-        outputs['mele_pt'] = column_accumulator(me.pt.to_numpy())
-        outputs['mele_eta'] = column_accumulator(me.eta.to_numpy())
-        outputs['mele_log10_dxy'] = column_accumulator(_log10_floor(np.abs(me.dxy)).to_numpy())
-        outputs['mele_log10_dxy_signif'] = column_accumulator(_log10_floor(np.abs(me.dxy)/me.dxyErr).to_numpy())
-        outputs['mele_log10_dz'] = column_accumulator(_log10_floor(np.abs(me.dz)).to_numpy())
-        outputs['mele_log10_dz_signif'] = column_accumulator(_log10_floor(np.abs(me.dz)/me.dzErr).to_numpy())
-        outputs['mele_logDxyDz'] = column_accumulator(_log10_floor(np.abs(me.dxy/me.dz)).to_numpy())
-        outputs['mele_METdPhi'] = column_accumulator(me_METdPhi.to_numpy())
-        outputs['mele_cosMETdPhi'] = column_accumulator(np.cos(me_METdPhi).to_numpy())
+        outputs['aptrk_pt'] = column_accumulator(at.pt.to_numpy())
+        outputs['aptrk_eta'] = column_accumulator(at.eta.to_numpy())
+        outputs['aptrk_log10_dxy'] = column_accumulator(_log10_floor(np.abs(at.dxy)).to_numpy())
+        outputs['aptrk_log10_dxy_signif'] = column_accumulator(_log10_floor(np.abs(at.dxy)/at.dxyErr).to_numpy())
+        outputs['aptrk_log10_dz'] = column_accumulator(_log10_floor(np.abs(at.dz)).to_numpy())
+        outputs['aptrk_log10_dz_signif'] = column_accumulator(_log10_floor(np.abs(at.dz)/at.dzErr).to_numpy())
+        outputs['aptrk_logDxyDz'] = column_accumulator(_log10_floor(np.abs(at.dxy/at.dz)).to_numpy())
+        outputs['aptrk_METdPhi'] = column_accumulator(at_METdPhi.to_numpy())
+        outputs['aptrk_cosMETdPhi'] = column_accumulator(np.cos(at_METdPhi).to_numpy())
         # Lxy estimate |dxy|/sin(dPhi(e, ptmiss))
-        outputs['mele_log10_lxyEst'] = column_accumulator(_log10_floor(np.abs(me.dxy)/np.sin(me_METdPhi)).to_numpy())
-        outputs['mele_mindRj'] = column_accumulator(me.mindRj.to_numpy())
-        outputs['mele_mindPhiJ'] = column_accumulator(me.mindPhiJ.to_numpy())
-        outputs['mele_dRj0'] = column_accumulator(me.dRj0.to_numpy())
-        outputs['mele_log10_trkChi2'] = column_accumulator(_log10_floor(me.trkChi2).to_numpy())
-        outputs['mele_trkProb'] = column_accumulator(me.trkProb.to_numpy())
-        outputs['mele_numTrackerHits'] = column_accumulator(me.numTrackerHits.to_numpy())
-        outputs['mele_numPixHits'] = column_accumulator(me.numPixHits.to_numpy())
-        outputs['mele_ID'] = column_accumulator(me.ID.to_numpy())
-        outputs['mele_log10_PFRelIso'] = column_accumulator(_log10_floor(me.PFRelIso).to_numpy())
-        outputs['mele_log10_miniRelIso'] = column_accumulator(_log10_floor(me.miniRelIso).to_numpy())
-        outputs['mele_log10_trkRelIso'] = column_accumulator(_log10_floor(me.trkRelIso).to_numpy())
-        outputs['mele_HoverE'] = column_accumulator(me.HoverE.to_numpy())
-        outputs['mele_EoverPInv'] = column_accumulator(me.abs1overEm1overP.to_numpy())
-        outputs['mele_dEtaSeed'] = column_accumulator(me.absdEtaSeed.to_numpy())
-        outputs['mele_dPhiIn'] = column_accumulator(me.absdPhiIn.to_numpy())
-        outputs['mele_sigmaIetaIeta'] = column_accumulator(me.full55sigmaIetaIeta.to_numpy())
-        outputs['mele_scEtaWidth'] = column_accumulator(me.scEtaWidth.to_numpy())
-        outputs['mele_scPhiWidth'] = column_accumulator(me.scPhiWidth.to_numpy())
+        outputs['aptrk_log10_lxyEst'] = column_accumulator(_log10_floor(np.abs(at.dxy)/np.sin(at_METdPhi)).to_numpy())
+        outputs['aptrk_mindRj'] = column_accumulator(at.mindRj.to_numpy())
+        outputs['aptrk_mindPhiJ'] = column_accumulator(at.mindPhiJ.to_numpy())
+        outputs['aptrk_dRj0'] = column_accumulator(at.dRj0.to_numpy())
+        outputs['aptrk_log10_trkChi2'] = column_accumulator(_log10_floor(at.trkChi2).to_numpy())
+        outputs['aptrk_trkProb'] = column_accumulator(at.trkProb.to_numpy())
+        outputs['aptrk_numTrackerHits'] = column_accumulator(at.numTrackerHits.to_numpy())
+        outputs['aptrk_numPixHits'] = column_accumulator(at.numPixHits.to_numpy())
+        outputs['aptrk_ID'] = column_accumulator(at.ID.to_numpy())
+        outputs['aptrk_log10_PFRelIso'] = column_accumulator(_log10_floor(at.PFRelIso).to_numpy())
+        outputs['aptrk_log10_miniRelIso'] = column_accumulator(_log10_floor(at.miniRelIso).to_numpy())
+        outputs['aptrk_log10_trkRelIso'] = column_accumulator(_log10_floor(at.trkRelIso).to_numpy())
+        outputs['aptrk_HoverE'] = column_accumulator(at.HoverE.to_numpy())
+        outputs['aptrk_EoverPInv'] = column_accumulator(at.abs1overEm1overP.to_numpy())
+        outputs['aptrk_dEtaSeed'] = column_accumulator(at.absdEtaSeed.to_numpy())
+        outputs['aptrk_dPhiIn'] = column_accumulator(at.absdPhiIn.to_numpy())
+        outputs['aptrk_sigmaIetaIeta'] = column_accumulator(at.full55sigmaIetaIeta.to_numpy())
+        outputs['aptrk_scEtaWidth'] = column_accumulator(at.scEtaWidth.to_numpy())
+        outputs['aptrk_scPhiWidth'] = column_accumulator(at.scPhiWidth.to_numpy())
         # shower shape (full 5x5); r9 (long tail) and sigmaIphiIphi (sentinel ~31.6) clipped as in corrmatrix.py
-        outputs['mele_r9'] = column_accumulator(np.minimum(me.full55r9, 2).to_numpy())
-        outputs['mele_sigmaIphiIphi'] = column_accumulator(np.minimum(me.full55sigmaIphiIphi, 0.1).to_numpy())
-        outputs['mele_e1x5Frac'] = column_accumulator(_clip_ratio(me.full55e1x5/me.full55e5x5).to_numpy())
-        outputs['mele_e2x5Frac'] = column_accumulator(_clip_ratio(me.full55e2x5Max/me.full55e5x5).to_numpy())
+        outputs['aptrk_r9'] = column_accumulator(np.minimum(at.full55r9, 2).to_numpy())
+        outputs['aptrk_sigmaIphiIphi'] = column_accumulator(np.minimum(at.full55sigmaIphiIphi, 0.1).to_numpy())
+        outputs['aptrk_e1x5Frac'] = column_accumulator(_clip_ratio(at.full55e1x5/at.full55e5x5).to_numpy())
+        outputs['aptrk_e2x5Frac'] = column_accumulator(_clip_ratio(at.full55e2x5Max/at.full55e5x5).to_numpy())
         # supercluster
-        outputs['mele_scNClus'] = column_accumulator(me.scClustersSize.to_numpy())
-        outputs['mele_scEoverP'] = column_accumulator(_clip_ratio(me.scEnergy/(me.pt*np.cosh(me.eta))).to_numpy())
-        outputs['mele_scRawFrac'] = column_accumulator(_clip_ratio(me.scRawE/me.scEnergy).to_numpy())
-        outputs['mele_log10_dEtaSCTrk'] = column_accumulator(_log10_floor(np.abs(me.scEta - me.eta)).to_numpy())
-        outputs['mele_missingInnerHits'] = column_accumulator(me.expMissingInnerHits.to_numpy())
-        outputs['mele_conversionVeto'] = column_accumulator(ak.values_astype(me.conversionVeto,int).to_numpy())
-        outputs['mele_svProxyVxy'] = column_accumulator(me.svProxyVxy.to_numpy())
+        outputs['aptrk_scNClus'] = column_accumulator(at.scClustersSize.to_numpy())
+        outputs['aptrk_scEoverP'] = column_accumulator(_clip_ratio(at.scEnergy/(at.pt*np.cosh(at.eta))).to_numpy())
+        outputs['aptrk_scRawFrac'] = column_accumulator(_clip_ratio(at.scRawE/at.scEnergy).to_numpy())
+        outputs['aptrk_log10_dEtaSCTrk'] = column_accumulator(_log10_floor(np.abs(at.scEta - at.eta)).to_numpy())
+        outputs['aptrk_missingInnerHits'] = column_accumulator(at.expMissingInnerHits.to_numpy())
+        outputs['aptrk_conversionVeto'] = column_accumulator(ak.values_astype(at.conversionVeto,int).to_numpy())
+        outputs['aptrk_svProxyVxy'] = column_accumulator(at.svProxyVxy.to_numpy())
 
         return outputs
 
